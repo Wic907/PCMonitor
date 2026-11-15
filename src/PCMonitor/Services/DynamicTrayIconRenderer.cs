@@ -1,36 +1,29 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.Drawing.Text;
 using System.Runtime.InteropServices;
 using PCMonitor.Models;
 
 namespace PCMonitor.Services;
 
 /// <summary>
-/// Renders compact numeric text entries into a Windows system tray HICON,
-/// supporting custom foreground/background colors and safely releasing native GDI handles.
+/// Renders large, edge-fitted numeric measurements into a Windows system tray HICON
+/// by measuring tight vector glyph bounds and safely releasing native GDI handles.
 /// </summary>
 public sealed class DynamicTrayIconRenderer : IDisposable
 {
     private const int IconSize = 32;
-    private const float MaxTextWidth = IconSize - 3f;
+    private const float OuterMargin = 1.5f;
+    private const float RowGap = 2.0f;
+    private const float EmMeasureSize = 100f;
+    private const float MaxAspectStretch = 2.2f;
+
     private Icon? _currentIcon;
 
     public Icon RenderEntries(IReadOnlyList<string> entries, Color textColor, Color backgroundColor)
     {
         ArgumentNullException.ThrowIfNull(entries);
 
-        using var bitmap = new Bitmap(IconSize, IconSize);
-        using (Graphics graphics = Graphics.FromImage(bitmap))
-        {
-            graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-            graphics.Clear(Color.Transparent);
-
-            DrawBackground(graphics, backgroundColor);
-            DrawEntries(graphics, entries, textColor);
-        }
-
+        using var bitmap = RenderBitmap(entries, textColor, backgroundColor);
         IntPtr hIcon = bitmap.GetHicon();
         try
         {
@@ -44,6 +37,24 @@ public sealed class DynamicTrayIconRenderer : IDisposable
         {
             DestroyIcon(hIcon);
         }
+    }
+
+    /// <summary>
+    /// Renders the backing 32x32 bitmap directly (also used by tests to inspect pixel coverage).
+    /// </summary>
+    public static Bitmap RenderBitmap(IReadOnlyList<string> entries, Color textColor, Color backgroundColor)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+
+        var bitmap = new Bitmap(IconSize, IconSize);
+        using Graphics graphics = Graphics.FromImage(bitmap);
+        graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        graphics.Clear(Color.Transparent);
+
+        DrawBackground(graphics, backgroundColor);
+        DrawEntries(graphics, entries, textColor);
+        return bitmap;
     }
 
     public static Color ResolveLevelColor(MetricLevel level) => level switch
@@ -68,52 +79,73 @@ public sealed class DynamicTrayIconRenderer : IDisposable
         }
 
         using var bgBrush = new SolidBrush(background);
-        using var path = CreateRoundedRectangle(new Rectangle(1, 1, IconSize - 2, IconSize - 2), 6);
+        using var path = CreateRoundedRectangle(new Rectangle(0, 0, IconSize, IconSize), 5);
         graphics.FillPath(bgBrush, path);
     }
 
     private static void DrawEntries(Graphics graphics, IReadOnlyList<string> entries, Color textColor)
     {
         IReadOnlyList<string> lines = entries.Count == 0 ? ["PC"] : entries;
-        float startSize = lines.Count == 1 ? 15f : 12.5f;
-        float fittedSize = FitFontSize(graphics, lines, startSize);
+        float availableWidth = IconSize - (OuterMargin * 2f);
+        float totalAvailableHeight = IconSize - (OuterMargin * 2f);
+        float totalGap = RowGap * (lines.Count - 1);
+        float slotHeight = (totalAvailableHeight - totalGap) / lines.Count;
 
-        using var font = new Font("Segoe UI", fittedSize, FontStyle.Bold, GraphicsUnit.Pixel);
+        using var family = new FontFamily("Segoe UI");
         using var textBrush = new SolidBrush(textColor);
-        using var format = new StringFormat(StringFormat.GenericTypographic)
-        {
-            Alignment = StringAlignment.Center,
-            LineAlignment = StringAlignment.Center,
-            FormatFlags = StringFormatFlags.NoWrap
-        };
 
-        float bandHeight = (float)IconSize / lines.Count;
         for (int index = 0; index < lines.Count; index++)
         {
-            var slot = new RectangleF(0f, index * bandHeight, IconSize, bandHeight);
-            graphics.DrawString(lines[index], font, textBrush, slot, format);
+            float slotTop = OuterMargin + (index * (slotHeight + RowGap));
+            var slot = new RectangleF(OuterMargin, slotTop, availableWidth, slotHeight);
+            DrawScaledGlyphLine(graphics, family, lines[index], slot, textBrush);
         }
     }
 
-    private static float FitFontSize(Graphics graphics, IReadOnlyList<string> lines, float initialSize)
+    private static void DrawScaledGlyphLine(
+        Graphics graphics,
+        FontFamily family,
+        string text,
+        RectangleF slot,
+        Brush textBrush)
     {
-        using var measureFormat = new StringFormat(StringFormat.GenericTypographic)
+        if (string.IsNullOrWhiteSpace(text))
         {
-            FormatFlags = StringFormatFlags.NoWrap
-        };
-
-        for (float size = initialSize; size >= 8.5f; size -= 0.5f)
-        {
-            using var probeFont = new Font("Segoe UI", size, FontStyle.Bold, GraphicsUnit.Pixel);
-            bool fits = lines.All(line =>
-                graphics.MeasureString(line, probeFont, int.MaxValue, measureFormat).Width <= MaxTextWidth);
-            if (fits)
-            {
-                return size;
-            }
+            return;
         }
 
-        return 8.5f;
+        using var path = new GraphicsPath();
+        path.AddString(
+            text,
+            family,
+            (int)FontStyle.Bold,
+            EmMeasureSize,
+            PointF.Empty,
+            StringFormat.GenericTypographic);
+
+        RectangleF bounds = path.GetBounds();
+        if (bounds.Width <= 0f || bounds.Height <= 0f)
+        {
+            return;
+        }
+
+        float rawScaleX = slot.Width / bounds.Width;
+        float rawScaleY = slot.Height / bounds.Height;
+        float scaleX = Math.Min(rawScaleX, rawScaleY * MaxAspectStretch);
+        float scaleY = Math.Min(rawScaleY, rawScaleX * MaxAspectStretch);
+
+        float scaledWidth = bounds.Width * scaleX;
+        float scaledHeight = bounds.Height * scaleY;
+        float targetLeft = slot.Left + ((slot.Width - scaledWidth) / 2f);
+        float targetTop = slot.Top + ((slot.Height - scaledHeight) / 2f);
+
+        using var matrix = new Matrix();
+        matrix.Translate(targetLeft, targetTop);
+        matrix.Scale(scaleX, scaleY);
+        matrix.Translate(-bounds.Left, -bounds.Top);
+        path.Transform(matrix);
+
+        graphics.FillPath(textBrush, path);
     }
 
     private void ReplaceCurrentIcon(Icon nextIcon)

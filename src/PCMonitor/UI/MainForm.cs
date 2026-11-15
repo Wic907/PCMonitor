@@ -55,7 +55,6 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
     private readonly CheckBox _minimizeToTrayCheckBox;
     private readonly Button _hideToTrayButton;
     private readonly Button _trayMenuButton;
-    private readonly Button _cpuActionButton;
     private readonly ToolStripStatusLabel _statusReadingLabel;
     private readonly ToolStripStatusLabel _statusDriverLabel;
     private readonly MenuStrip _topMenuStrip;
@@ -180,13 +179,8 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
         _trayMenuButton = CreateClassicButton("Configurar iconos");
         _trayMenuButton.Click += (_, _) => _trayMenu!.Show(_trayMenuButton, new Point(0, _trayMenuButton.Height));
 
-        _cpuActionButton = CreateAccentButton("Instalar PawnIO (CPU)", Color.FromArgb(194, 65, 12), Color.FromArgb(154, 52, 18));
-        _cpuActionButton.Visible = false;
-        _cpuActionButton.Click += (_, _) => HandleCpuAction();
-
         actionRow.Controls.Add(_hideToTrayButton);
         actionRow.Controls.Add(_trayMenuButton);
-        actionRow.Controls.Add(_cpuActionButton);
 
         controlsGroup.Controls.Add(actionRow);
         controlsGroup.Controls.Add(_minimizeToTrayCheckBox);
@@ -305,8 +299,20 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
     {
         var hideItem = new ToolStripMenuItem("Ocultar a bandeja", null, (_, _) => _visibilityController.HideWindowToTray());
         var resetRangeItem = new ToolStripMenuItem("Reiniciar Mín/Máx", null, (_, _) => ResetRangeHistory());
+        var installDriverItem = new ToolStripMenuItem("Instalar driver PawnIO (CPU)", null, (_, _) => InstallPawnIoDriver())
+        {
+            Visible = !_metricsProvider.IsCpuDriverReady
+        };
         var exitItem = new ToolStripMenuItem("Salir", null, (_, _) => ExitApplication());
-        var fileMenu = new ToolStripMenuItem("Archivo", null, hideItem, resetRangeItem, new ToolStripSeparator(), exitItem);
+        var fileMenu = new ToolStripMenuItem(
+            "Archivo",
+            null,
+            hideItem,
+            resetRangeItem,
+            installDriverItem,
+            new ToolStripSeparator(),
+            exitItem);
+        fileMenu.DropDownOpening += (_, _) => installDriverItem.Visible = !_metricsProvider.IsCpuDriverReady;
 
         var taskbarItem = new ToolStripMenuItem("Mostrar icono en barra de tareas", null, (_, _) => _visibilityController.ToggleTaskbarIcon());
         var trayItem = new ToolStripMenuItem("Mostrar iconos en bandeja", null, (_, _) =>
@@ -521,38 +527,12 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
             snapshot.Memory.Level,
             ramDetail);
 
-        UpdateCpuActionButton(snapshot);
         _statusReadingLabel.Text = $"Última lectura: {snapshot.CapturedAt:HH:mm:ss} · 1 s";
         _statusDriverLabel.Text = _metricsProvider.IsCpuDriverReady
             ? (_metricsProvider.IsElevated ? "PawnIO: OK (Admin)" : "PawnIO: Instalado")
             : "PawnIO: No instalado";
 
         UpdateTrayIcon(snapshot);
-    }
-
-    private void UpdateCpuActionButton(HardwareSnapshot snapshot)
-    {
-        if (snapshot.CpuTemperatureC is not null)
-        {
-            _cpuActionButton.Visible = false;
-            return;
-        }
-
-        if (!_metricsProvider.IsCpuDriverReady)
-        {
-            _cpuActionButton.Text = "Instalar PawnIO (CPU)";
-            _cpuActionButton.Visible = true;
-            return;
-        }
-
-        if (!_metricsProvider.IsElevated)
-        {
-            _cpuActionButton.Text = "Reiniciar como Admin (CPU)";
-            _cpuActionButton.Visible = true;
-            return;
-        }
-
-        _cpuActionButton.Visible = false;
     }
 
     private void UpdateTrayIcon(HardwareSnapshot snapshot)
@@ -652,17 +632,6 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
         Application.Exit();
     }
 
-    private void HandleCpuAction()
-    {
-        if (!_metricsProvider.IsCpuDriverReady)
-        {
-            InstallPawnIoDriver();
-            return;
-        }
-
-        RestartAsAdministrator();
-    }
-
     private void InstallPawnIoDriver()
     {
         try
@@ -682,35 +651,6 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
                 FileName = PawnIoWebsiteUrl,
                 UseShellExecute = true
             });
-        }
-    }
-
-    private void RestartAsAdministrator()
-    {
-        string? exePath = Environment.ProcessPath;
-        if (string.IsNullOrWhiteSpace(exePath))
-        {
-            return;
-        }
-
-        try
-        {
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = exePath,
-                UseShellExecute = true,
-                Verb = "runas"
-            });
-            ExitApplication();
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(
-                this,
-                $"No se pudo reiniciar con permisos de administrador: {ex.Message}",
-                "PC Monitor",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Warning);
         }
     }
 
@@ -738,22 +678,6 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
         Cursor = Cursors.Hand,
         Padding = new Padding(4, 1, 4, 1)
     };
-
-    private static Button CreateAccentButton(string text, Color backColor, Color borderColor)
-    {
-        var button = new Button
-        {
-            Text = text,
-            AutoSize = true,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = backColor,
-            ForeColor = Color.White,
-            Cursor = Cursors.Hand,
-            Padding = new Padding(4, 1, 4, 1)
-        };
-        button.FlatAppearance.BorderColor = borderColor;
-        return button;
-    }
 
     private static CheckBox CreateOptionCheckBox(string text, bool isChecked) => new()
     {

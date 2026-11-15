@@ -47,7 +47,7 @@ pc-monitor/
 
 - **Sistema operativo:** Windows 10 / 11 (x64)
 - **SDK:** .NET 8 SDK (`net8.0-windows`)
-- **Permisos y driver de CPU (`PawnIO`):** En Windows 11 con Integridad de memoria (HVCI) / Defender activo, el antiguo `WinRing0` queda bloqueado. `PCMonitor` utiliza `LibreHardwareMonitorLib` 0.9.6 con **PawnIO** (`namazso.PawnIO`), que incluye un botón integrado en la aplicación para instalarlo si no está presente y para reiniciar como Administrador si hace falta.
+- **Permisos y driver de CPU (`PawnIO`):** En Windows 11 con Integridad de memoria (HVCI) / Defender activo, el antiguo `WinRing0` queda bloqueado. `PCMonitor` utiliza `LibreHardwareMonitorLib` 0.9.6 con **PawnIO** (`namazso.PawnIO`) y solicita ejecución como Administrador automáticamente mediante `app.manifest` (`requireAdministrator`) para que las mediciones de CPU funcionen directamente desde el arranque.
 - **Dos iconos dinámicos configurables en la bandeja:** Un icono muestra CPU y GPU con símbolo `°` (ej. `54°` / `46°`) y otro icono separado muestra el uso de RAM con símbolo `%` (ej. `63%`). Permite elegir qué mediciones mostrar, el color de los números y el color de fondo (incluyendo transparencia, presets y selector RGB personalizado) desde el menú contextual o el botón `Configurar icono`.
 
 ### Compilar y probar

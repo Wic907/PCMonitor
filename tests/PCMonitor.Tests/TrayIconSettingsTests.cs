@@ -70,5 +70,39 @@ public sealed class TrayIconSettingsTests
         Icon ramIcon = renderer.RenderEntries(["63%"], Color.Cyan, Color.Transparent);
         Assert.Equal(32, ramIcon.Width);
         Assert.Equal(32, ramIcon.Height);
+
+        using Bitmap tempBitmap = DynamicTrayIconRenderer.RenderBitmap(["59°", "46°"], Color.White, Color.Transparent);
+        (int minX, int maxX, int minY, int maxY) = MeasureNonTransparentBounds(tempBitmap);
+        Assert.True(maxX - minX >= 22, $"Expected wide glyph fill, got {maxX - minX}px");
+        Assert.True(maxY - minY >= 24, $"Expected tall glyph fill, got {maxY - minY}px");
+
+        using Bitmap ramBitmap = DynamicTrayIconRenderer.RenderBitmap(["63%"], Color.White, Color.Transparent);
+        (int rMinX, int rMaxX, int rMinY, int rMaxY) = MeasureNonTransparentBounds(ramBitmap);
+        Assert.True(rMaxX - rMinX >= 24, $"Expected wide RAM fill, got {rMaxX - rMinX}px");
+        Assert.True(rMaxY - rMinY >= 20, $"Expected tall RAM fill, got {rMaxY - rMinY}px");
+    }
+
+    private static (int MinX, int MaxX, int MinY, int MaxY) MeasureNonTransparentBounds(Bitmap bitmap)
+    {
+        int minX = bitmap.Width;
+        int maxX = 0;
+        int minY = bitmap.Height;
+        int maxY = 0;
+
+        for (int y = 0; y < bitmap.Height; y++)
+        {
+            for (int x = 0; x < bitmap.Width; x++)
+            {
+                if (bitmap.GetPixel(x, y).A > 20)
+                {
+                    minX = Math.Min(minX, x);
+                    maxX = Math.Max(maxX, x);
+                    minY = Math.Min(minY, y);
+                    maxY = Math.Max(maxY, y);
+                }
+            }
+        }
+
+        return (minX, maxX, minY, maxY);
     }
 }
