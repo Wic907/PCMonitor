@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
 using System.Windows.Forms;
 using PCMonitor.Models;
 using PCMonitor.Services;
@@ -47,6 +48,7 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
     private readonly MetricCardControl _cpuCard;
     private readonly MetricCardControl _gpuCard;
     private readonly MetricCardControl _ramCard;
+    private readonly MetricRangeTracker _rangeTracker = new();
 
     private readonly CheckBox _showTaskbarCheckBox;
     private readonly CheckBox _showTrayCheckBox;
@@ -54,7 +56,10 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
     private readonly Button _hideToTrayButton;
     private readonly Button _trayMenuButton;
     private readonly Button _cpuActionButton;
-    private readonly Label _footerLabel;
+    private readonly ToolStripStatusLabel _statusReadingLabel;
+    private readonly ToolStripStatusLabel _statusDriverLabel;
+    private readonly MenuStrip _topMenuStrip;
+    private readonly StatusStrip _statusStrip;
 
     private readonly NotifyIcon _tempTrayIcon;
     private readonly NotifyIcon _ramTrayIcon;
@@ -83,55 +88,57 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
         _visibilityController = new WindowVisibilityController(this);
 
         Text = "PC Monitor";
-        ClientSize = new Size(470, 565);
-        MinimumSize = new Size(440, 545);
+        ClientSize = new Size(470, 560);
+        MinimumSize = new Size(450, 540);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        BackColor = Color.FromArgb(15, 23, 42);
-        ForeColor = Color.White;
+        BackColor = SystemColors.Control;
+        ForeColor = Color.FromArgb(30, 41, 59);
         AutoScaleMode = AutoScaleMode.Dpi;
         DoubleBuffered = true;
+
+        _topMenuStrip = BuildTopMenuStrip();
+        MainMenuStrip = _topMenuStrip;
+
+        _statusReadingLabel = new ToolStripStatusLabel("Iniciando lecturas...");
+        _statusDriverLabel = new ToolStripStatusLabel("Driver CPU: comprobando...")
+        {
+            Spring = true,
+            TextAlign = ContentAlignment.MiddleRight
+        };
+        _statusStrip = new StatusStrip
+        {
+            SizingGrip = false,
+            BackColor = SystemColors.ControlLight
+        };
+        _statusStrip.Items.Add(_statusReadingLabel);
+        _statusStrip.Items.Add(_statusDriverLabel);
 
         var root = new Panel
         {
             Dock = DockStyle.Fill,
-            Padding = new Padding(16)
+            Padding = new Padding(10, 8, 10, 6),
+            BackColor = SystemColors.Control
         };
 
-        var titleLabel = new Label
-        {
-            Text = "Monitor de PC",
-            Font = new Font("Segoe UI", 15f, FontStyle.Bold),
-            ForeColor = Color.White,
-            Dock = DockStyle.Top,
-            Height = 32
-        };
+        _ramCard = new MetricCardControl("Memoria física (RAM)");
+        _gpuCard = new MetricCardControl("Tarjeta gráfica (GPU)");
+        _cpuCard = new MetricCardControl("Procesador (CPU)");
 
-        var subtitleLabel = new Label
+        var controlsGroup = new GroupBox
         {
-            Text = "Temperaturas en tiempo real, RAM e icono configurable en bandeja",
-            Font = new Font("Segoe UI", 9f),
-            ForeColor = Color.FromArgb(148, 163, 184),
+            Text = "Barra de tareas y bandeja",
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            ForeColor = Color.FromArgb(30, 41, 59),
+            BackColor = SystemColors.Control,
             Dock = DockStyle.Top,
-            Height = 24
-        };
-
-        _ramCard = new MetricCardControl("Memoria RAM");
-        _gpuCard = new MetricCardControl("Temperatura GPU");
-        _cpuCard = new MetricCardControl("Temperatura CPU");
-
-        var controlsPanel = new Panel
-        {
-            Dock = DockStyle.Top,
-            Height = 152,
-            BackColor = Color.FromArgb(30, 41, 59),
-            BorderStyle = BorderStyle.FixedSingle,
-            Padding = new Padding(12, 8, 12, 8)
+            Height = 148,
+            Padding = new Padding(10, 4, 10, 8)
         };
 
         _showTaskbarCheckBox = CreateOptionCheckBox("Mostrar icono en la barra de tareas", true);
-        _showTrayCheckBox = CreateOptionCheckBox("Mostrar icono en la bandeja del sistema", true);
+        _showTrayCheckBox = CreateOptionCheckBox("Mostrar iconos en la bandeja del sistema", true);
         _minimizeToTrayCheckBox = CreateOptionCheckBox("Ocultar a la bandeja al minimizar o cerrar", true);
 
         _showTaskbarCheckBox.CheckedChanged += (_, _) =>
@@ -161,19 +168,19 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
         var actionRow = new FlowLayoutPanel
         {
             Dock = DockStyle.Bottom,
-            Height = 36,
+            Height = 32,
             FlowDirection = FlowDirection.LeftToRight,
             WrapContents = false,
-            Padding = new Padding(0, 4, 0, 0)
+            Padding = new Padding(0, 2, 0, 0)
         };
 
-        _hideToTrayButton = CreateActionButton("Ocultar a bandeja", Color.FromArgb(51, 65, 85), Color.FromArgb(71, 85, 105));
+        _hideToTrayButton = CreateClassicButton("Ocultar a bandeja");
         _hideToTrayButton.Click += (_, _) => _visibilityController.HideWindowToTray();
 
-        _trayMenuButton = CreateActionButton("Configurar icono", Color.FromArgb(51, 65, 85), Color.FromArgb(71, 85, 105));
+        _trayMenuButton = CreateClassicButton("Configurar iconos");
         _trayMenuButton.Click += (_, _) => _trayMenu!.Show(_trayMenuButton, new Point(0, _trayMenuButton.Height));
 
-        _cpuActionButton = CreateActionButton("Instalar PawnIO (CPU)", Color.FromArgb(180, 83, 9), Color.FromArgb(217, 119, 6));
+        _cpuActionButton = CreateAccentButton("Instalar PawnIO (CPU)", Color.FromArgb(194, 65, 12), Color.FromArgb(154, 52, 18));
         _cpuActionButton.Visible = false;
         _cpuActionButton.Click += (_, _) => HandleCpuAction();
 
@@ -181,31 +188,21 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
         actionRow.Controls.Add(_trayMenuButton);
         actionRow.Controls.Add(_cpuActionButton);
 
-        controlsPanel.Controls.Add(actionRow);
-        controlsPanel.Controls.Add(_minimizeToTrayCheckBox);
-        controlsPanel.Controls.Add(_showTrayCheckBox);
-        controlsPanel.Controls.Add(_showTaskbarCheckBox);
-
-        _footerLabel = new Label
-        {
-            Text = "Iniciando lecturas...",
-            Dock = DockStyle.Bottom,
-            Height = 22,
-            ForeColor = Color.FromArgb(148, 163, 184),
-            Font = new Font("Segoe UI", 8.5f),
-            TextAlign = ContentAlignment.MiddleLeft
-        };
+        controlsGroup.Controls.Add(actionRow);
+        controlsGroup.Controls.Add(_minimizeToTrayCheckBox);
+        controlsGroup.Controls.Add(_showTrayCheckBox);
+        controlsGroup.Controls.Add(_showTaskbarCheckBox);
 
         // Dock=Top controls stack in reverse addition order.
-        root.Controls.Add(controlsPanel);
+        root.Controls.Add(controlsGroup);
         root.Controls.Add(_ramCard);
         root.Controls.Add(_gpuCard);
         root.Controls.Add(_cpuCard);
-        root.Controls.Add(subtitleLabel);
-        root.Controls.Add(titleLabel);
-        root.Controls.Add(_footerLabel);
 
+        // Dock=Fill must sit before Dock=Top/Bottom bars in Z-order.
         Controls.Add(root);
+        Controls.Add(_statusStrip);
+        Controls.Add(_topMenuStrip);
 
         _toggleWindowMenuItem = new ToolStripMenuItem("Ocultar ventana", null, (_, _) => _visibilityController.ToggleWindow());
         _toggleTaskbarMenuItem = new ToolStripMenuItem("Ocultar icono en barra de tareas", null, (_, _) => _visibilityController.ToggleTaskbarIcon());
@@ -302,6 +299,40 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
         }
 
         base.Dispose(disposing);
+    }
+
+    private MenuStrip BuildTopMenuStrip()
+    {
+        var hideItem = new ToolStripMenuItem("Ocultar a bandeja", null, (_, _) => _visibilityController.HideWindowToTray());
+        var resetRangeItem = new ToolStripMenuItem("Reiniciar Mín/Máx", null, (_, _) => ResetRangeHistory());
+        var exitItem = new ToolStripMenuItem("Salir", null, (_, _) => ExitApplication());
+        var fileMenu = new ToolStripMenuItem("Archivo", null, hideItem, resetRangeItem, new ToolStripSeparator(), exitItem);
+
+        var taskbarItem = new ToolStripMenuItem("Mostrar icono en barra de tareas", null, (_, _) => _visibilityController.ToggleTaskbarIcon());
+        var trayItem = new ToolStripMenuItem("Mostrar iconos en bandeja", null, (_, _) =>
+            _visibilityController.SetTrayIconVisible(!_visibilityController.State.ShowTrayIcon));
+        var minimizeItem = new ToolStripMenuItem("Ocultar a bandeja al minimizar o cerrar", null, (_, _) =>
+            _visibilityController.SetHideToTrayOnMinimize(!_visibilityController.State.HideToTrayOnMinimize));
+        var optionsMenu = new ToolStripMenuItem("Opciones", null, taskbarItem, trayItem, minimizeItem);
+        optionsMenu.DropDownOpening += (_, _) =>
+        {
+            WindowVisibilityState state = _visibilityController.State;
+            taskbarItem.Checked = state.ShowInTaskbar;
+            trayItem.Checked = state.ShowTrayIcon;
+            minimizeItem.Checked = state.HideToTrayOnMinimize;
+        };
+
+        var trayConfigItem = new ToolStripMenuItem("Configurar iconos de bandeja...", null, (_, _) =>
+            _trayMenu.Show(_topMenuStrip, new Point(120, _topMenuStrip.Height)));
+        var toolsMenu = new ToolStripMenuItem("Bandeja", null, trayConfigItem);
+
+        var strip = new MenuStrip
+        {
+            BackColor = SystemColors.ControlLight,
+            ForeColor = Color.FromArgb(30, 41, 59)
+        };
+        strip.Items.AddRange([fileMenu, optionsMenu, toolsMenu]);
+        return strip;
     }
 
     private ContextMenuStrip BuildTrayContextMenu()
@@ -437,45 +468,64 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
         {
             HardwareSnapshot snapshot = _metricsProvider.ReadSnapshot();
             _lastSnapshot = snapshot;
+            _rangeTracker.Record(snapshot);
             RenderSnapshot(snapshot);
         }
         catch (Exception ex)
         {
-            _footerLabel.Text = $"Error leyendo sensores: {ex.Message}";
+            _statusReadingLabel.Text = $"Error leyendo sensores: {ex.Message}";
         }
+    }
+
+    private void ResetRangeHistory()
+    {
+        _rangeTracker.Reset();
+        _rangeTracker.Record(_lastSnapshot);
+        RenderSnapshot(_lastSnapshot);
     }
 
     private void RenderSnapshot(HardwareSnapshot snapshot)
     {
         double cpuFill = snapshot.CpuTemperatureC ?? 0.0;
         string cpuDetail = snapshot.CpuDiagnostic ?? $"Estado térmico: {FormatLevelLabel(snapshot.CpuLevel)}";
+        string cpuRange = FormatTemperatureRange(_rangeTracker.CpuMinC, _rangeTracker.CpuMaxC);
         _cpuCard.UpdateMetric(
             snapshot.CpuName,
             HardwareSnapshot.FormatTemperature(snapshot.CpuTemperatureC),
+            cpuRange,
             cpuFill,
             snapshot.CpuLevel,
             cpuDetail);
 
         double gpuFill = snapshot.GpuTemperatureC ?? 0.0;
         string gpuDetail = snapshot.GpuDiagnostic ?? $"Estado térmico: {FormatLevelLabel(snapshot.GpuLevel)}";
+        string gpuRange = FormatTemperatureRange(_rangeTracker.GpuMinC, _rangeTracker.GpuMaxC);
         _gpuCard.UpdateMetric(
             snapshot.GpuName,
             HardwareSnapshot.FormatTemperature(snapshot.GpuTemperatureC),
+            gpuRange,
             gpuFill,
             snapshot.GpuLevel,
             gpuDetail);
 
-        string ramValue = $"{snapshot.Memory.UsedPercent:0.0}%";
-        string ramDetail = $"{snapshot.Memory.UsedGigabytes:0.0} GB / {snapshot.Memory.TotalGigabytes:0.0} GB en uso";
+        string ramValue = string.Create(CultureInfo.InvariantCulture, $"{snapshot.Memory.UsedPercent:0.0}%");
+        string ramRange = FormatPercentRange(_rangeTracker.RamMinPercent, _rangeTracker.RamMaxPercent);
+        string ramDetail = string.Create(
+            CultureInfo.InvariantCulture,
+            $"{snapshot.Memory.UsedGigabytes:0.0} GB / {snapshot.Memory.TotalGigabytes:0.0} GB en uso");
         _ramCard.UpdateMetric(
             "Memoria física del sistema",
             ramValue,
+            ramRange,
             snapshot.Memory.UsedPercent,
             snapshot.Memory.Level,
             ramDetail);
 
         UpdateCpuActionButton(snapshot);
-        _footerLabel.Text = $"Última lectura: {snapshot.CapturedAt:HH:mm:ss} · Intervalo: 1 s";
+        _statusReadingLabel.Text = $"Última lectura: {snapshot.CapturedAt:HH:mm:ss} · 1 s";
+        _statusDriverLabel.Text = _metricsProvider.IsCpuDriverReady
+            ? (_metricsProvider.IsElevated ? "PawnIO: OK (Admin)" : "PawnIO: Instalado")
+            : "PawnIO: No instalado";
 
         UpdateTrayIcon(snapshot);
     }
@@ -623,7 +673,7 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
                 Arguments = $"install --id {PawnIoWingetId} --exact --accept-package-agreements --accept-source-agreements",
                 UseShellExecute = true
             });
-            _footerLabel.Text = "Instalando PawnIO... Al finalizar, reinicia PC Monitor.";
+            _statusReadingLabel.Text = "Instalando PawnIO... Al finalizar, reinicia PC Monitor.";
         }
         catch (System.ComponentModel.Win32Exception)
         {
@@ -680,7 +730,16 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
         return bmp;
     }
 
-    private static Button CreateActionButton(string text, Color backColor, Color borderColor)
+    private static Button CreateClassicButton(string text) => new()
+    {
+        Text = text,
+        AutoSize = true,
+        FlatStyle = FlatStyle.System,
+        Cursor = Cursors.Hand,
+        Padding = new Padding(4, 1, 4, 1)
+    };
+
+    private static Button CreateAccentButton(string text, Color backColor, Color borderColor)
     {
         var button = new Button
         {
@@ -690,7 +749,7 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
             BackColor = backColor,
             ForeColor = Color.White,
             Cursor = Cursors.Hand,
-            Padding = new Padding(6, 2, 6, 2)
+            Padding = new Padding(4, 1, 4, 1)
         };
         button.FlatAppearance.BorderColor = borderColor;
         return button;
@@ -701,11 +760,25 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
         Text = text,
         Checked = isChecked,
         Dock = DockStyle.Top,
-        Height = 28,
-        ForeColor = Color.FromArgb(226, 232, 240),
-        Font = new Font("Segoe UI", 9f),
+        Height = 26,
+        ForeColor = Color.FromArgb(30, 41, 59),
+        Font = new Font("Segoe UI", 8.75f, FontStyle.Regular),
         AutoEllipsis = true
     };
+
+    private static string FormatTemperatureRange(double? minC, double? maxC)
+    {
+        string minText = HardwareSnapshot.FormatTemperature(minC);
+        string maxText = HardwareSnapshot.FormatTemperature(maxC);
+        return $"Mín: {minText}   Máx: {maxText}";
+    }
+
+    private static string FormatPercentRange(double? minPercent, double? maxPercent)
+    {
+        string minText = minPercent is null ? "--%" : string.Create(CultureInfo.InvariantCulture, $"{minPercent.Value:0.0}%");
+        string maxText = maxPercent is null ? "--%" : string.Create(CultureInfo.InvariantCulture, $"{maxPercent.Value:0.0}%");
+        return $"Mín: {minText}   Máx: {maxText}";
+    }
 
     private static string FormatLevelLabel(MetricLevel level) => level switch
     {
