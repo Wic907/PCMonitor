@@ -7,38 +7,31 @@ using PCMonitor.Models;
 namespace PCMonitor.Services;
 
 /// <summary>
-/// Renders live numeric temperature icons into an unmanaged HICON for the Windows system tray,
-/// mirroring Core Temp's GDI dynamic icon approach while cleanly releasing native GDI handles.
+/// Renders 1 to 3 configurable numeric measurements into a Windows system tray HICON,
+/// supporting custom foreground and background colors and safely releasing native GDI handles.
 /// </summary>
 public sealed class DynamicTrayIconRenderer : IDisposable
 {
     private const int IconSize = 32;
-    private readonly Font _font = new("Segoe UI", 13f, FontStyle.Bold, GraphicsUnit.Pixel);
     private Icon? _currentIcon;
 
-    public Icon RenderTemperatureIcon(double? temperatureC, MetricLevel level)
+    public Icon RenderMetricsIcon(HardwareSnapshot snapshot, TrayIconSettings settings)
     {
-        string text = temperatureC is null ? "--" : $"{Math.Clamp((int)Math.Round(temperatureC.Value), 0, 999)}°";
-        Color background = GetBackgroundColor(level);
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(settings);
+
+        IReadOnlyList<string> entries = settings.ResolveEntries(snapshot);
+        Color background = ResolveBackgroundColor(snapshot, settings);
 
         using var bitmap = new Bitmap(IconSize, IconSize);
         using (Graphics graphics = Graphics.FromImage(bitmap))
         {
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            graphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             graphics.Clear(Color.Transparent);
 
-            using var bgBrush = new SolidBrush(background);
-            using var path = CreateRoundedRectangle(new Rectangle(1, 1, IconSize - 2, IconSize - 2), 6);
-            graphics.FillPath(bgBrush, path);
-
-            using var format = new StringFormat
-            {
-                Alignment = StringAlignment.Center,
-                LineAlignment = StringAlignment.Center
-            };
-            using var textBrush = new SolidBrush(Color.White);
-            graphics.DrawString(text, _font, textBrush, new RectangleF(0, 0, IconSize, IconSize), format);
+            DrawBackground(graphics, background);
+            DrawEntries(graphics, entries, settings.TextColor);
         }
 
         IntPtr hIcon = bitmap.GetHicon();
@@ -60,7 +53,68 @@ public sealed class DynamicTrayIconRenderer : IDisposable
     {
         _currentIcon?.Dispose();
         _currentIcon = null;
-        _font.Dispose();
+    }
+
+    private static void DrawBackground(Graphics graphics, Color background)
+    {
+        if (background.A == 0)
+        {
+            return;
+        }
+
+        using var bgBrush = new SolidBrush(background);
+        using var path = CreateRoundedRectangle(new Rectangle(1, 1, IconSize - 2, IconSize - 2), 6);
+        graphics.FillPath(bgBrush, path);
+    }
+
+    private static void DrawEntries(Graphics graphics, IReadOnlyList<string> entries, Color textColor)
+    {
+        IReadOnlyList<string> lines = entries.Count == 0 ? ["PC"] : entries;
+        float fontSize = ResolveFontSize(lines);
+
+        using var font = new Font("Segoe UI", fontSize, FontStyle.Bold, GraphicsUnit.Pixel);
+        using var textBrush = new SolidBrush(textColor);
+        using var format = new StringFormat(StringFormat.GenericTypographic)
+        {
+            Alignment = StringAlignment.Center,
+            LineAlignment = StringAlignment.Center,
+            FormatFlags = StringFormatFlags.NoWrap
+        };
+
+        float bandHeight = (float)IconSize / lines.Count;
+        for (int index = 0; index < lines.Count; index++)
+        {
+            var slot = new RectangleF(0f, index * bandHeight, IconSize, bandHeight);
+            graphics.DrawString(lines[index], font, textBrush, slot, format);
+        }
+    }
+
+    private static float ResolveFontSize(IReadOnlyList<string> lines)
+    {
+        int maxLength = lines.Max(line => line.Length);
+        return lines.Count switch
+        {
+            1 => maxLength >= 3 ? 14.5f : 19f,
+            2 => maxLength >= 3 ? 11.5f : 14f,
+            _ => maxLength >= 3 ? 9f : 10.5f
+        };
+    }
+
+    private static Color ResolveBackgroundColor(HardwareSnapshot snapshot, TrayIconSettings settings)
+    {
+        if (!settings.UseThermalBackground)
+        {
+            return settings.BackgroundColor;
+        }
+
+        MetricLevel highestThermal = (MetricLevel)Math.Max((int)snapshot.CpuLevel, (int)snapshot.GpuLevel);
+        return highestThermal switch
+        {
+            MetricLevel.Hot => Color.FromArgb(220, 53, 69),
+            MetricLevel.Warm => Color.FromArgb(217, 119, 6),
+            MetricLevel.Normal => Color.FromArgb(16, 137, 62),
+            _ => Color.FromArgb(71, 85, 105)
+        };
     }
 
     private void ReplaceCurrentIcon(Icon nextIcon)
@@ -69,14 +123,6 @@ public sealed class DynamicTrayIconRenderer : IDisposable
         _currentIcon = nextIcon;
         previous?.Dispose();
     }
-
-    private static Color GetBackgroundColor(MetricLevel level) => level switch
-    {
-        MetricLevel.Hot => Color.FromArgb(220, 53, 69),
-        MetricLevel.Warm => Color.FromArgb(217, 119, 6),
-        MetricLevel.Normal => Color.FromArgb(16, 137, 62),
-        _ => Color.FromArgb(71, 85, 105)
-    };
 
     private static GraphicsPath CreateRoundedRectangle(Rectangle bounds, int radius)
     {

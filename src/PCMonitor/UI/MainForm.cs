@@ -8,14 +8,38 @@ namespace PCMonitor.UI;
 
 /// <summary>
 /// Simple, lightweight Windows monitoring dashboard showing CPU temperature, GPU temperature,
-/// RAM consumption, and controls to show/hide taskbar and system tray icons.
+/// RAM consumption, and configurable taskbar and system tray icons.
 /// </summary>
 public sealed class MainForm : Form, IWindowVisibilityTarget
 {
     private const int DefaultRefreshIntervalMs = 1000;
+    private const string PawnIoWingetId = "namazso.PawnIO";
+    private const string PawnIoWebsiteUrl = "https://pawnio.eu/";
+
+    private static readonly (string Label, Color Color)[] TextColorPresets =
+    [
+        ("Blanco", Color.White),
+        ("Negro", Color.Black),
+        ("Verde neón", Color.FromArgb(74, 222, 128)),
+        ("Amarillo", Color.FromArgb(250, 204, 21)),
+        ("Cian", Color.FromArgb(34, 211, 238)),
+        ("Naranja", Color.FromArgb(251, 146, 60)),
+        ("Rojo", Color.FromArgb(248, 113, 113))
+    ];
+
+    private static readonly (string Label, Color Color)[] BackgroundColorPresets =
+    [
+        ("Azul pizarra", Color.FromArgb(15, 23, 42)),
+        ("Negro", Color.Black),
+        ("Gris oscuro", Color.FromArgb(51, 65, 85)),
+        ("Verde", Color.FromArgb(16, 137, 62)),
+        ("Rojo", Color.FromArgb(185, 28, 28)),
+        ("Transparente (sin fondo)", Color.Transparent)
+    ];
 
     private readonly ISystemMetricsProvider _metricsProvider;
     private readonly DynamicTrayIconRenderer _trayRenderer;
+    private readonly TrayIconSettingsStore _settingsStore;
     private readonly WindowVisibilityController _visibilityController;
     private readonly System.Windows.Forms.Timer _refreshTimer;
 
@@ -27,13 +51,23 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
     private readonly CheckBox _showTrayCheckBox;
     private readonly CheckBox _minimizeToTrayCheckBox;
     private readonly Button _hideToTrayButton;
-    private readonly Button _elevateButton;
+    private readonly Button _trayMenuButton;
+    private readonly Button _cpuActionButton;
     private readonly Label _footerLabel;
 
     private readonly NotifyIcon _notifyIcon;
+    private readonly ContextMenuStrip _trayMenu;
     private readonly ToolStripMenuItem _toggleWindowMenuItem;
     private readonly ToolStripMenuItem _toggleTaskbarMenuItem;
+    private readonly ToolStripMenuItem _cpuTrayMenuItem;
+    private readonly ToolStripMenuItem _gpuTrayMenuItem;
+    private readonly ToolStripMenuItem _ramTrayMenuItem;
+    private readonly ToolStripMenuItem _thermalBgMenuItem;
+    private readonly List<(ToolStripMenuItem Item, Color Color)> _textPresetItems = [];
+    private readonly List<(ToolStripMenuItem Item, Color Color)> _backgroundPresetItems = [];
 
+    private TrayIconSettings _traySettings;
+    private HardwareSnapshot _lastSnapshot = HardwareSnapshot.Empty;
     private bool _isUpdatingChecks;
     private bool _allowExit;
 
@@ -41,11 +75,13 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
     {
         _metricsProvider = metricsProvider ?? throw new ArgumentNullException(nameof(metricsProvider));
         _trayRenderer = new DynamicTrayIconRenderer();
+        _settingsStore = new TrayIconSettingsStore();
+        _traySettings = _settingsStore.Load();
         _visibilityController = new WindowVisibilityController(this);
 
         Text = "PC Monitor";
-        ClientSize = new Size(460, 560);
-        MinimumSize = new Size(420, 540);
+        ClientSize = new Size(470, 565);
+        MinimumSize = new Size(440, 545);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
@@ -71,7 +107,7 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
 
         var subtitleLabel = new Label
         {
-            Text = "Temperaturas en tiempo real y uso de memoria RAM",
+            Text = "Temperaturas en tiempo real, RAM e icono configurable en bandeja",
             Font = new Font("Segoe UI", 9f),
             ForeColor = Color.FromArgb(148, 163, 184),
             Dock = DockStyle.Top,
@@ -85,7 +121,7 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
         var controlsPanel = new Panel
         {
             Dock = DockStyle.Top,
-            Height = 148,
+            Height = 152,
             BackColor = Color.FromArgb(30, 41, 59),
             BorderStyle = BorderStyle.FixedSingle,
             Padding = new Padding(12, 8, 12, 8)
@@ -128,35 +164,19 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
             Padding = new Padding(0, 4, 0, 0)
         };
 
-        _hideToTrayButton = new Button
-        {
-            Text = "Ocultar ventana a bandeja",
-            AutoSize = true,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(51, 65, 85),
-            ForeColor = Color.White,
-            Cursor = Cursors.Hand,
-            Padding = new Padding(6, 2, 6, 2)
-        };
-        _hideToTrayButton.FlatAppearance.BorderColor = Color.FromArgb(71, 85, 105);
+        _hideToTrayButton = CreateActionButton("Ocultar a bandeja", Color.FromArgb(51, 65, 85), Color.FromArgb(71, 85, 105));
         _hideToTrayButton.Click += (_, _) => _visibilityController.HideWindowToTray();
 
-        _elevateButton = new Button
-        {
-            Text = "Reiniciar como Admin (CPU)",
-            AutoSize = true,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(180, 83, 9),
-            ForeColor = Color.White,
-            Cursor = Cursors.Hand,
-            Visible = !_metricsProvider.IsElevated,
-            Padding = new Padding(6, 2, 6, 2)
-        };
-        _elevateButton.FlatAppearance.BorderColor = Color.FromArgb(217, 119, 6);
-        _elevateButton.Click += (_, _) => RestartAsAdministrator();
+        _trayMenuButton = CreateActionButton("Configurar icono", Color.FromArgb(51, 65, 85), Color.FromArgb(71, 85, 105));
+        _trayMenuButton.Click += (_, _) => _trayMenu!.Show(_trayMenuButton, new Point(0, _trayMenuButton.Height));
+
+        _cpuActionButton = CreateActionButton("Instalar PawnIO (CPU)", Color.FromArgb(180, 83, 9), Color.FromArgb(217, 119, 6));
+        _cpuActionButton.Visible = false;
+        _cpuActionButton.Click += (_, _) => HandleCpuAction();
 
         actionRow.Controls.Add(_hideToTrayButton);
-        actionRow.Controls.Add(_elevateButton);
+        actionRow.Controls.Add(_trayMenuButton);
+        actionRow.Controls.Add(_cpuActionButton);
 
         controlsPanel.Controls.Add(actionRow);
         controlsPanel.Controls.Add(_minimizeToTrayCheckBox);
@@ -186,19 +206,19 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
 
         _toggleWindowMenuItem = new ToolStripMenuItem("Ocultar ventana", null, (_, _) => _visibilityController.ToggleWindow());
         _toggleTaskbarMenuItem = new ToolStripMenuItem("Ocultar icono en barra de tareas", null, (_, _) => _visibilityController.ToggleTaskbarIcon());
-        var exitMenuItem = new ToolStripMenuItem("Salir", null, (_, _) => ExitApplication());
+        _cpuTrayMenuItem = CreateMetricMenuItem("Temperatura CPU (°C)", () => _traySettings.ShowCpu, v => _traySettings with { ShowCpu = v });
+        _gpuTrayMenuItem = CreateMetricMenuItem("Temperatura GPU (°C)", () => _traySettings.ShowGpu, v => _traySettings with { ShowGpu = v });
+        _ramTrayMenuItem = CreateMetricMenuItem("Consumo RAM (%)", () => _traySettings.ShowRam, v => _traySettings with { ShowRam = v });
+        _thermalBgMenuItem = new ToolStripMenuItem("Automático según temperatura", null, (_, _) =>
+            UpdateTraySettings(_traySettings with { UseThermalBackground = true }));
 
-        var trayMenu = new ContextMenuStrip();
-        trayMenu.Items.Add(_toggleWindowMenuItem);
-        trayMenu.Items.Add(_toggleTaskbarMenuItem);
-        trayMenu.Items.Add(new ToolStripSeparator());
-        trayMenu.Items.Add(exitMenuItem);
+        _trayMenu = BuildTrayContextMenu();
 
         _notifyIcon = new NotifyIcon
         {
             Text = "PC Monitor",
-            ContextMenuStrip = trayMenu,
-            Icon = _trayRenderer.RenderTemperatureIcon(null, MetricLevel.Unavailable),
+            ContextMenuStrip = _trayMenu,
+            Icon = _trayRenderer.RenderMetricsIcon(_lastSnapshot, _traySettings),
             Visible = true
         };
         _notifyIcon.DoubleClick += (_, _) => _visibilityController.ToggleWindow();
@@ -270,6 +290,7 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
             _refreshTimer.Dispose();
             _notifyIcon.Visible = false;
             _notifyIcon.Dispose();
+            _trayMenu.Dispose();
             _trayRenderer.Dispose();
             _metricsProvider.Dispose();
         }
@@ -277,11 +298,138 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
         base.Dispose(disposing);
     }
 
+    private ContextMenuStrip BuildTrayContextMenu()
+    {
+        var metricsMenu = new ToolStripMenuItem("Mediciones en el icono");
+        metricsMenu.DropDownItems.Add(_cpuTrayMenuItem);
+        metricsMenu.DropDownItems.Add(_gpuTrayMenuItem);
+        metricsMenu.DropDownItems.Add(_ramTrayMenuItem);
+
+        var textColorMenu = BuildColorMenu(
+            "Color de los números",
+            TextColorPresets,
+            _textPresetItems,
+            color => UpdateTraySettings(_traySettings with { TextColorArgb = color.ToArgb() }),
+            () => PickCustomColor(_traySettings.TextColor, c => _traySettings with { TextColorArgb = c.ToArgb() }),
+            extraLeadingItem: null);
+
+        var backgroundColorMenu = BuildColorMenu(
+            "Color de fondo del icono",
+            BackgroundColorPresets,
+            _backgroundPresetItems,
+            color => UpdateTraySettings(_traySettings with
+            {
+                BackgroundColorArgb = color.ToArgb(),
+                UseThermalBackground = false
+            }),
+            () => PickCustomColor(_traySettings.BackgroundColor, c => _traySettings with
+            {
+                BackgroundColorArgb = c.ToArgb(),
+                UseThermalBackground = false
+            }),
+            extraLeadingItem: _thermalBgMenuItem);
+
+        var exitMenuItem = new ToolStripMenuItem("Salir", null, (_, _) => ExitApplication());
+
+        var menu = new ContextMenuStrip();
+        menu.Items.Add(_toggleWindowMenuItem);
+        menu.Items.Add(_toggleTaskbarMenuItem);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(metricsMenu);
+        menu.Items.Add(textColorMenu);
+        menu.Items.Add(backgroundColorMenu);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(exitMenuItem);
+        menu.Opening += (_, _) => SyncTrayMenuChecks();
+        return menu;
+    }
+
+    private ToolStripMenuItem CreateMetricMenuItem(
+        string label,
+        Func<bool> getter,
+        Func<bool, TrayIconSettings> updater)
+    {
+        var item = new ToolStripMenuItem(label) { CheckOnClick = false };
+        item.Click += (_, _) => UpdateTraySettings(updater(!getter()));
+        return item;
+    }
+
+    private static ToolStripMenuItem BuildColorMenu(
+        string title,
+        IEnumerable<(string Label, Color Color)> presets,
+        List<(ToolStripMenuItem Item, Color Color)> targetRegistry,
+        Action<Color> onPresetSelected,
+        Action onCustomSelected,
+        ToolStripMenuItem? extraLeadingItem)
+    {
+        var parent = new ToolStripMenuItem(title);
+
+        if (extraLeadingItem is not null)
+        {
+            parent.DropDownItems.Add(extraLeadingItem);
+            parent.DropDownItems.Add(new ToolStripSeparator());
+        }
+
+        foreach (var (label, color) in presets)
+        {
+            Color chosen = color;
+            var item = new ToolStripMenuItem(label, CreateSwatchBitmap(chosen), (_, _) => onPresetSelected(chosen));
+            targetRegistry.Add((item, chosen));
+            parent.DropDownItems.Add(item);
+        }
+
+        parent.DropDownItems.Add(new ToolStripSeparator());
+        parent.DropDownItems.Add(new ToolStripMenuItem("Elegir color personalizado...", null, (_, _) => onCustomSelected()));
+        return parent;
+    }
+
+    private void SyncTrayMenuChecks()
+    {
+        _cpuTrayMenuItem.Checked = _traySettings.ShowCpu;
+        _gpuTrayMenuItem.Checked = _traySettings.ShowGpu;
+        _ramTrayMenuItem.Checked = _traySettings.ShowRam;
+
+        foreach (var (item, color) in _textPresetItems)
+        {
+            item.Checked = color.ToArgb() == _traySettings.TextColorArgb;
+        }
+
+        _thermalBgMenuItem.Checked = _traySettings.UseThermalBackground;
+        foreach (var (item, color) in _backgroundPresetItems)
+        {
+            item.Checked = !_traySettings.UseThermalBackground && color.ToArgb() == _traySettings.BackgroundColorArgb;
+        }
+    }
+
+    private void UpdateTraySettings(TrayIconSettings updated)
+    {
+        _traySettings = updated;
+        _settingsStore.Save(_traySettings);
+        UpdateTrayIcon(_lastSnapshot);
+    }
+
+    private void PickCustomColor(Color initialColor, Func<Color, TrayIconSettings> updater)
+    {
+        using var dialog = new ColorDialog
+        {
+            AllowFullOpen = true,
+            FullOpen = true,
+            AnyColor = true,
+            Color = initialColor.A == 0 ? Color.FromArgb(15, 23, 42) : initialColor
+        };
+
+        if (dialog.ShowDialog(this) == DialogResult.OK)
+        {
+            UpdateTraySettings(updater(dialog.Color));
+        }
+    }
+
     private void RefreshMetrics()
     {
         try
         {
             HardwareSnapshot snapshot = _metricsProvider.ReadSnapshot();
+            _lastSnapshot = snapshot;
             RenderSnapshot(snapshot);
         }
         catch (Exception ex)
@@ -319,15 +467,40 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
             snapshot.Memory.Level,
             ramDetail);
 
-        _elevateButton.Visible = !_metricsProvider.IsElevated && snapshot.CpuTemperatureC is null;
+        UpdateCpuActionButton(snapshot);
         _footerLabel.Text = $"Última lectura: {snapshot.CapturedAt:HH:mm:ss} · Intervalo: 1 s";
 
         UpdateTrayIcon(snapshot);
     }
 
+    private void UpdateCpuActionButton(HardwareSnapshot snapshot)
+    {
+        if (snapshot.CpuTemperatureC is not null)
+        {
+            _cpuActionButton.Visible = false;
+            return;
+        }
+
+        if (!_metricsProvider.IsCpuDriverReady)
+        {
+            _cpuActionButton.Text = "Instalar PawnIO (CPU)";
+            _cpuActionButton.Visible = true;
+            return;
+        }
+
+        if (!_metricsProvider.IsElevated)
+        {
+            _cpuActionButton.Text = "Reiniciar como Admin (CPU)";
+            _cpuActionButton.Visible = true;
+            return;
+        }
+
+        _cpuActionButton.Visible = false;
+    }
+
     private void UpdateTrayIcon(HardwareSnapshot snapshot)
     {
-        Icon icon = _trayRenderer.RenderTemperatureIcon(snapshot.CpuTemperatureC, snapshot.CpuLevel);
+        Icon icon = _trayRenderer.RenderMetricsIcon(snapshot, _traySettings);
         _notifyIcon.Icon = icon;
 
         string tooltip = $"CPU: {HardwareSnapshot.FormatTemperature(snapshot.CpuTemperatureC)} | " +
@@ -366,6 +539,39 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
         Application.Exit();
     }
 
+    private void HandleCpuAction()
+    {
+        if (!_metricsProvider.IsCpuDriverReady)
+        {
+            InstallPawnIoDriver();
+            return;
+        }
+
+        RestartAsAdministrator();
+    }
+
+    private void InstallPawnIoDriver()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "winget",
+                Arguments = $"install --id {PawnIoWingetId} --exact --accept-package-agreements --accept-source-agreements",
+                UseShellExecute = true
+            });
+            _footerLabel.Text = "Instalando PawnIO... Al finalizar, reinicia PC Monitor.";
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = PawnIoWebsiteUrl,
+                UseShellExecute = true
+            });
+        }
+    }
+
     private void RestartAsAdministrator()
     {
         string? exePath = Environment.ProcessPath;
@@ -393,6 +599,38 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
         }
+    }
+
+    private static Bitmap CreateSwatchBitmap(Color color)
+    {
+        var bmp = new Bitmap(14, 14);
+        using Graphics g = Graphics.FromImage(bmp);
+        g.Clear(Color.Transparent);
+        if (color.A > 0)
+        {
+            using var brush = new SolidBrush(color);
+            g.FillRectangle(brush, 1, 1, 12, 12);
+        }
+
+        using var pen = new Pen(Color.Gray);
+        g.DrawRectangle(pen, 1, 1, 11, 11);
+        return bmp;
+    }
+
+    private static Button CreateActionButton(string text, Color backColor, Color borderColor)
+    {
+        var button = new Button
+        {
+            Text = text,
+            AutoSize = true,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = backColor,
+            ForeColor = Color.White,
+            Cursor = Cursors.Hand,
+            Padding = new Padding(6, 2, 6, 2)
+        };
+        button.FlatAppearance.BorderColor = borderColor;
+        return button;
     }
 
     private static CheckBox CreateOptionCheckBox(string text, bool isChecked) => new()

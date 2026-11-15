@@ -9,5 +9,7 @@ public interface ISystemMetricsProvider : IDisposable
 {
     bool IsElevated { get; }
 
+    bool IsCpuDriverReady { get; }
+
     HardwareSnapshot ReadSnapshot();
 }

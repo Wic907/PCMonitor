@@ -48,6 +48,16 @@ public sealed record HardwareSnapshot(
     public const double WarmMemoryThresholdPercent = 70.0;
     public const double HotMemoryThresholdPercent = 88.0;
 
+    public static HardwareSnapshot Empty { get; } = new(
+        CpuName: "CPU",
+        CpuTemperatureC: null,
+        CpuDiagnostic: "Leyendo sensores...",
+        GpuName: "GPU",
+        GpuTemperatureC: null,
+        GpuDiagnostic: "Leyendo sensores...",
+        Memory: new MemoryStatus(0, 0, 0),
+        CapturedAt: DateTimeOffset.MinValue);
+
     public MetricLevel CpuLevel => ClassifyTemperature(CpuTemperatureC);
 
     public MetricLevel GpuLevel => ClassifyTemperature(GpuTemperatureC);

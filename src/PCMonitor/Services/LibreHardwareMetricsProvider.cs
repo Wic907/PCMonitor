@@ -1,11 +1,12 @@
 using System.Security.Principal;
 using LibreHardwareMonitor.Hardware;
+using LibreHardwareMonitor.PawnIo;
 using PCMonitor.Models;
 
 namespace PCMonitor.Services;
 
 /// <summary>
-/// Reads CPU and GPU temperatures via LibreHardwareMonitorLib and RAM via Win32 GlobalMemoryStatusEx.
+/// Reads CPU and GPU temperatures via LibreHardwareMonitorLib (PawnIO) and RAM via Win32 GlobalMemoryStatusEx.
 /// </summary>
 public sealed class LibreHardwareMetricsProvider : ISystemMetricsProvider
 {
@@ -51,18 +52,22 @@ public sealed class LibreHardwareMetricsProvider : ISystemMetricsProvider
 
     public bool IsElevated => _isElevated;
 
+    public bool IsCpuDriverReady => PawnIo.IsInstalled;
+
     public HardwareSnapshot ReadSnapshot()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
         MemoryStatus memory = _memoryReader.Read();
-        var (cpuName, cpuTemp, cpuDiagnostic) = ReadHardwareTemperature(
+        bool driverReady = IsCpuDriverReady;
+
+        var (cpuName, rawCpuTemp, cpuMissingHint) = ReadHardwareTemperature(
             IsCpuHardware,
             PreferredCpuSensorNames,
             "CPU",
-            missingSensorHint: _isElevated
-                ? "No se detectó sensor térmico de CPU."
-                : "Requiere ejecutar como Administrador para leer sensores MSR de CPU.");
+            missingSensorHint: BuildCpuDiagnostic(driverReady, _isElevated));
+
+        var (cpuTemp, cpuDiagnostic) = NormalizeCpuReading(rawCpuTemp, driverReady, _isElevated, cpuMissingHint);
 
         var (gpuName, gpuTemp, gpuDiagnostic) = ReadHardwareTemperature(
             IsGpuHardware,
@@ -79,6 +84,33 @@ public sealed class LibreHardwareMetricsProvider : ISystemMetricsProvider
             GpuDiagnostic: gpuDiagnostic,
             Memory: memory,
             CapturedAt: DateTimeOffset.Now);
+    }
+
+    public static (double? TemperatureC, string? Diagnostic) NormalizeCpuReading(
+        double? rawTemperatureC,
+        bool isDriverInstalled,
+        bool isElevated,
+        string? existingDiagnostic = null)
+    {
+        // LibreHardwareMonitor reports 0 on AMD Zen when PawnIO/SMU access is unavailable.
+        if (rawTemperatureC is null || rawTemperatureC.Value <= 0.0)
+        {
+            return (null, existingDiagnostic ?? BuildCpuDiagnostic(isDriverInstalled, isElevated));
+        }
+
+        return (rawTemperatureC, null);
+    }
+
+    public static string BuildCpuDiagnostic(bool isDriverInstalled, bool isElevated)
+    {
+        if (!isDriverInstalled)
+        {
+            return "Falta el driver seguro PawnIO para leer la temperatura de la CPU.";
+        }
+
+        return isElevated
+            ? "No se detectó sensor térmico de CPU."
+            : "Ejecuta como Administrador para leer el sensor de CPU con PawnIO.";
     }
 
     public void Dispose()
