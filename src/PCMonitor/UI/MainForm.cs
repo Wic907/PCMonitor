@@ -38,12 +38,15 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
         ("Transparente (sin fondo)", Color.Transparent)
     ];
 
+    private const int CpuBlinkIntervalMs = 500;
+
     private readonly ISystemMetricsProvider _metricsProvider;
-    private readonly DynamicTrayIconRenderer _tempTrayRenderer;
-    private readonly DynamicTrayIconRenderer _ramTrayRenderer;
+    private readonly DynamicTrayIconRenderer _gpuRamTrayRenderer;
+    private readonly DynamicTrayIconRenderer _cpuTrayRenderer;
     private readonly TrayIconSettingsStore _settingsStore;
     private readonly WindowVisibilityController _visibilityController;
     private readonly System.Windows.Forms.Timer _refreshTimer;
+    private readonly System.Windows.Forms.Timer _cpuBlinkTimer;
 
     private readonly MetricCardControl _cpuCard;
     private readonly MetricCardControl _gpuCard;
@@ -60,8 +63,8 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
     private readonly MenuStrip _topMenuStrip;
     private readonly StatusStrip _statusStrip;
 
-    private readonly NotifyIcon _tempTrayIcon;
-    private readonly NotifyIcon _ramTrayIcon;
+    private readonly NotifyIcon _gpuRamTrayIcon;
+    private readonly NotifyIcon _cpuTrayIcon;
     private readonly ContextMenuStrip _trayMenu;
     private readonly ToolStripMenuItem _toggleWindowMenuItem;
     private readonly ToolStripMenuItem _toggleTaskbarMenuItem;
@@ -71,22 +74,29 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
     private readonly ToolStripMenuItem _thermalBgMenuItem;
     private readonly List<(ToolStripMenuItem Item, Color Color)> _textPresetItems = [];
     private readonly List<(ToolStripMenuItem Item, Color Color)> _backgroundPresetItems = [];
+    private readonly Icon? _appIcon;
 
     private TrayIconSettings _traySettings;
     private HardwareSnapshot _lastSnapshot = HardwareSnapshot.Empty;
     private bool _isUpdatingChecks;
+    private bool _cpuBlinkRedPhase;
     private bool _allowExit;
 
     public MainForm(ISystemMetricsProvider metricsProvider)
     {
         _metricsProvider = metricsProvider ?? throw new ArgumentNullException(nameof(metricsProvider));
-        _tempTrayRenderer = new DynamicTrayIconRenderer();
-        _ramTrayRenderer = new DynamicTrayIconRenderer();
+        _gpuRamTrayRenderer = new DynamicTrayIconRenderer();
+        _cpuTrayRenderer = new DynamicTrayIconRenderer();
         _settingsStore = new TrayIconSettingsStore();
         _traySettings = _settingsStore.Load();
         _visibilityController = new WindowVisibilityController(this);
 
         Text = "PC Monitor";
+        _appIcon = LoadAppIcon();
+        if (_appIcon is not null)
+        {
+            Icon = _appIcon;
+        }
         ClientSize = new Size(470, 560);
         MinimumSize = new Size(450, 540);
         FormBorderStyle = FormBorderStyle.FixedSingle;
@@ -208,17 +218,25 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
 
         _trayMenu = BuildTrayContextMenu();
 
-        _ramTrayIcon = CreateTrayIcon(
-            "PC Monitor · RAM",
-            _ramTrayRenderer.RenderEntries([_traySettings.ResolveRamEntry(_lastSnapshot) ?? "--%"], _traySettings.TextColor, ResolveRamBackground(_lastSnapshot)),
-            _traySettings.ShouldShowRamIcon);
-        _tempTrayIcon = CreateTrayIcon(
-            "PC Monitor · CPU/GPU",
-            _tempTrayRenderer.RenderEntries(_traySettings.ResolveTemperatureEntries(_lastSnapshot), _traySettings.TextColor, ResolveTemperatureBackground(_lastSnapshot)),
-            _traySettings.ShouldShowTemperatureIcon);
+        _cpuTrayIcon = CreateTrayIcon(
+            "PC Monitor · CPU",
+            _cpuTrayRenderer.RenderEntries(
+                [_traySettings.ResolveCpuEntry(_lastSnapshot) ?? "--°"],
+                _traySettings.TextColor,
+                ResolveCpuBackground(_lastSnapshot)),
+            _traySettings.ShouldShowCpuIcon);
+        _gpuRamTrayIcon = CreateTrayIcon(
+            "PC Monitor · GPU/RAM",
+            _gpuRamTrayRenderer.RenderEntries(
+                _traySettings.ResolveGpuRamEntries(_lastSnapshot),
+                _traySettings.TextColor,
+                ResolveGpuRamBackground(_lastSnapshot)),
+            _traySettings.ShouldShowGpuRamIcon);
 
         _refreshTimer = new System.Windows.Forms.Timer { Interval = DefaultRefreshIntervalMs };
         _refreshTimer.Tick += (_, _) => RefreshMetrics();
+        _cpuBlinkTimer = new System.Windows.Forms.Timer { Interval = CpuBlinkIntervalMs };
+        _cpuBlinkTimer.Tick += (_, _) => OnCpuBlinkTick();
 
         Resize += OnMainFormResize;
         FormClosing += OnMainFormClosing;
@@ -282,14 +300,17 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
         {
             _refreshTimer.Stop();
             _refreshTimer.Dispose();
-            _tempTrayIcon.Visible = false;
-            _tempTrayIcon.Dispose();
-            _ramTrayIcon.Visible = false;
-            _ramTrayIcon.Dispose();
+            _cpuBlinkTimer.Stop();
+            _cpuBlinkTimer.Dispose();
+            _gpuRamTrayIcon.Visible = false;
+            _gpuRamTrayIcon.Dispose();
+            _cpuTrayIcon.Visible = false;
+            _cpuTrayIcon.Dispose();
             _trayMenu.Dispose();
-            _tempTrayRenderer.Dispose();
-            _ramTrayRenderer.Dispose();
+            _gpuRamTrayRenderer.Dispose();
+            _cpuTrayRenderer.Dispose();
             _metricsProvider.Dispose();
+            _appIcon?.Dispose();
         }
 
         base.Dispose(disposing);
@@ -537,30 +558,75 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
 
     private void UpdateTrayIcon(HardwareSnapshot snapshot)
     {
-        IReadOnlyList<string> tempEntries = _traySettings.ResolveTemperatureEntries(snapshot);
-        if (tempEntries.Count > 0)
+        IReadOnlyList<string> gpuRamEntries = _traySettings.ResolveGpuRamEntries(snapshot);
+        if (gpuRamEntries.Count > 0)
         {
-            _tempTrayIcon.Icon = _tempTrayRenderer.RenderEntries(
-                tempEntries,
+            _gpuRamTrayIcon.Icon = _gpuRamTrayRenderer.RenderEntries(
+                gpuRamEntries,
                 _traySettings.TextColor,
-                ResolveTemperatureBackground(snapshot));
+                ResolveGpuRamBackground(snapshot));
         }
 
-        string tempTooltip = $"CPU: {HardwareSnapshot.FormatTemperature(snapshot.CpuTemperatureC)} | " +
-                             $"GPU: {HardwareSnapshot.FormatTemperature(snapshot.GpuTemperatureC)}";
-        _tempTrayIcon.Text = TruncateTooltip(tempTooltip);
+        string gpuRamTooltip = $"GPU: {HardwareSnapshot.FormatTemperature(snapshot.GpuTemperatureC)} | " +
+                               $"RAM: {snapshot.Memory.UsedPercent:0.0}% ({snapshot.Memory.UsedGigabytes:0.0}/{snapshot.Memory.TotalGigabytes:0.0} GB)";
+        _gpuRamTrayIcon.Text = TruncateTooltip(gpuRamTooltip);
 
-        string? ramEntry = _traySettings.ResolveRamEntry(snapshot);
-        if (ramEntry is not null)
+        SyncCpuBlinkTimer(snapshot);
+        RenderCpuTrayIcon(snapshot);
+
+        string cpuTooltip = $"CPU: {HardwareSnapshot.FormatTemperature(snapshot.CpuTemperatureC)}";
+        _cpuTrayIcon.Text = TruncateTooltip(cpuTooltip);
+    }
+
+    private void SyncCpuBlinkTimer(HardwareSnapshot snapshot)
+    {
+        bool shouldBlink = _traySettings.ShowCpu && TrayIconSettings.IsCpuTemperatureAlert(snapshot.CpuTemperatureC);
+        if (shouldBlink)
         {
-            _ramTrayIcon.Icon = _ramTrayRenderer.RenderEntries(
-                [ramEntry],
-                _traySettings.TextColor,
-                ResolveRamBackground(snapshot));
+            if (!_cpuBlinkTimer.Enabled)
+            {
+                _cpuBlinkRedPhase = true;
+                _cpuBlinkTimer.Start();
+            }
+        }
+        else
+        {
+            if (_cpuBlinkTimer.Enabled)
+            {
+                _cpuBlinkTimer.Stop();
+            }
+
+            _cpuBlinkRedPhase = false;
+        }
+    }
+
+    private void OnCpuBlinkTick()
+    {
+        if (!_traySettings.ShowCpu || !TrayIconSettings.IsCpuTemperatureAlert(_lastSnapshot.CpuTemperatureC))
+        {
+            _cpuBlinkTimer.Stop();
+            _cpuBlinkRedPhase = false;
+            RenderCpuTrayIcon(_lastSnapshot);
+            return;
         }
 
-        string ramTooltip = $"RAM: {snapshot.Memory.UsedPercent:0.0}% ({snapshot.Memory.UsedGigabytes:0.0}/{snapshot.Memory.TotalGigabytes:0.0} GB)";
-        _ramTrayIcon.Text = TruncateTooltip(ramTooltip);
+        _cpuBlinkRedPhase = !_cpuBlinkRedPhase;
+        RenderCpuTrayIcon(_lastSnapshot);
+    }
+
+    private void RenderCpuTrayIcon(HardwareSnapshot snapshot)
+    {
+        string? cpuEntry = _traySettings.ResolveCpuEntry(snapshot);
+        if (cpuEntry is null)
+        {
+            return;
+        }
+
+        Color textColor = _traySettings.ResolveCpuTextColor(snapshot.CpuTemperatureC, _cpuBlinkRedPhase);
+        _cpuTrayIcon.Icon = _cpuTrayRenderer.RenderEntries(
+            [cpuEntry],
+            textColor,
+            ResolveCpuBackground(snapshot));
     }
 
     private NotifyIcon CreateTrayIcon(string initialText, Icon initialIcon, bool visible)
@@ -578,25 +644,27 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
 
     private void SyncTrayIconsVisibility(bool showTrayIcons)
     {
-        _tempTrayIcon.Visible = showTrayIcons && _traySettings.ShouldShowTemperatureIcon;
-        _ramTrayIcon.Visible = showTrayIcons && _traySettings.ShouldShowRamIcon;
+        _gpuRamTrayIcon.Visible = showTrayIcons && _traySettings.ShouldShowGpuRamIcon;
+        _cpuTrayIcon.Visible = showTrayIcons && _traySettings.ShouldShowCpuIcon;
     }
 
-    private Color ResolveTemperatureBackground(HardwareSnapshot snapshot)
+    private Color ResolveGpuRamBackground(HardwareSnapshot snapshot)
     {
         if (!_traySettings.UseThermalBackground)
         {
             return _traySettings.BackgroundColor;
         }
 
-        MetricLevel highestThermal = (MetricLevel)Math.Max((int)snapshot.CpuLevel, (int)snapshot.GpuLevel);
-        return DynamicTrayIconRenderer.ResolveLevelColor(highestThermal);
+        MetricLevel gpuLevel = _traySettings.ShowGpu ? snapshot.GpuLevel : MetricLevel.Normal;
+        MetricLevel ramLevel = _traySettings.ShowRam ? snapshot.Memory.Level : MetricLevel.Normal;
+        MetricLevel highest = (MetricLevel)Math.Max((int)gpuLevel, (int)ramLevel);
+        return DynamicTrayIconRenderer.ResolveLevelColor(highest);
     }
 
-    private Color ResolveRamBackground(HardwareSnapshot snapshot)
+    private Color ResolveCpuBackground(HardwareSnapshot snapshot)
     {
         return _traySettings.UseThermalBackground
-            ? DynamicTrayIconRenderer.ResolveLevelColor(snapshot.Memory.Level)
+            ? DynamicTrayIconRenderer.ResolveLevelColor(snapshot.CpuLevel)
             : _traySettings.BackgroundColor;
     }
 
@@ -652,6 +720,12 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
                 UseShellExecute = true
             });
         }
+    }
+
+    private static Icon? LoadAppIcon()
+    {
+        using Stream? stream = typeof(MainForm).Assembly.GetManifestResourceStream("PCMonitor.Assets.pc-monitor.ico");
+        return stream is null ? null : new Icon(stream);
     }
 
     private static Bitmap CreateSwatchBitmap(Color color)
