@@ -61,6 +61,6 @@ dotnet build src/PCMonitor/PCMonitor.csproj -c Release
 # Ejecutar en desarrollo
 dotnet run --project src/PCMonitor/PCMonitor.csproj
 
-# Publicar un .exe autocontenido (opcional)
-dotnet publish src/PCMonitor/PCMonitor.csproj -c Release -r win-x64 --self-contained false
+# Publicar un único .exe portable (puedes copiarlo a Descargas o Escritorio)
+dotnet publish src/PCMonitor/PCMonitor.csproj -c Release -o publish
 ```
