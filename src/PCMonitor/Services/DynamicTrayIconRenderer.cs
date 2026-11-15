@@ -7,21 +7,18 @@ using PCMonitor.Models;
 namespace PCMonitor.Services;
 
 /// <summary>
-/// Renders 1 to 3 configurable numeric measurements into a Windows system tray HICON,
-/// supporting custom foreground and background colors and safely releasing native GDI handles.
+/// Renders compact numeric text entries into a Windows system tray HICON,
+/// supporting custom foreground/background colors and safely releasing native GDI handles.
 /// </summary>
 public sealed class DynamicTrayIconRenderer : IDisposable
 {
     private const int IconSize = 32;
+    private const float MaxTextWidth = IconSize - 3f;
     private Icon? _currentIcon;
 
-    public Icon RenderMetricsIcon(HardwareSnapshot snapshot, TrayIconSettings settings)
+    public Icon RenderEntries(IReadOnlyList<string> entries, Color textColor, Color backgroundColor)
     {
-        ArgumentNullException.ThrowIfNull(snapshot);
-        ArgumentNullException.ThrowIfNull(settings);
-
-        IReadOnlyList<string> entries = settings.ResolveEntries(snapshot);
-        Color background = ResolveBackgroundColor(snapshot, settings);
+        ArgumentNullException.ThrowIfNull(entries);
 
         using var bitmap = new Bitmap(IconSize, IconSize);
         using (Graphics graphics = Graphics.FromImage(bitmap))
@@ -30,8 +27,8 @@ public sealed class DynamicTrayIconRenderer : IDisposable
             graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             graphics.Clear(Color.Transparent);
 
-            DrawBackground(graphics, background);
-            DrawEntries(graphics, entries, settings.TextColor);
+            DrawBackground(graphics, backgroundColor);
+            DrawEntries(graphics, entries, textColor);
         }
 
         IntPtr hIcon = bitmap.GetHicon();
@@ -48,6 +45,14 @@ public sealed class DynamicTrayIconRenderer : IDisposable
             DestroyIcon(hIcon);
         }
     }
+
+    public static Color ResolveLevelColor(MetricLevel level) => level switch
+    {
+        MetricLevel.Hot => Color.FromArgb(220, 53, 69),
+        MetricLevel.Warm => Color.FromArgb(217, 119, 6),
+        MetricLevel.Normal => Color.FromArgb(16, 137, 62),
+        _ => Color.FromArgb(71, 85, 105)
+    };
 
     public void Dispose()
     {
@@ -70,9 +75,10 @@ public sealed class DynamicTrayIconRenderer : IDisposable
     private static void DrawEntries(Graphics graphics, IReadOnlyList<string> entries, Color textColor)
     {
         IReadOnlyList<string> lines = entries.Count == 0 ? ["PC"] : entries;
-        float fontSize = ResolveFontSize(lines);
+        float startSize = lines.Count == 1 ? 15f : 12.5f;
+        float fittedSize = FitFontSize(graphics, lines, startSize);
 
-        using var font = new Font("Segoe UI", fontSize, FontStyle.Bold, GraphicsUnit.Pixel);
+        using var font = new Font("Segoe UI", fittedSize, FontStyle.Bold, GraphicsUnit.Pixel);
         using var textBrush = new SolidBrush(textColor);
         using var format = new StringFormat(StringFormat.GenericTypographic)
         {
@@ -89,32 +95,25 @@ public sealed class DynamicTrayIconRenderer : IDisposable
         }
     }
 
-    private static float ResolveFontSize(IReadOnlyList<string> lines)
+    private static float FitFontSize(Graphics graphics, IReadOnlyList<string> lines, float initialSize)
     {
-        int maxLength = lines.Max(line => line.Length);
-        return lines.Count switch
+        using var measureFormat = new StringFormat(StringFormat.GenericTypographic)
         {
-            1 => maxLength >= 3 ? 14.5f : 19f,
-            2 => maxLength >= 3 ? 11.5f : 14f,
-            _ => maxLength >= 3 ? 9f : 10.5f
+            FormatFlags = StringFormatFlags.NoWrap
         };
-    }
 
-    private static Color ResolveBackgroundColor(HardwareSnapshot snapshot, TrayIconSettings settings)
-    {
-        if (!settings.UseThermalBackground)
+        for (float size = initialSize; size >= 8.5f; size -= 0.5f)
         {
-            return settings.BackgroundColor;
+            using var probeFont = new Font("Segoe UI", size, FontStyle.Bold, GraphicsUnit.Pixel);
+            bool fits = lines.All(line =>
+                graphics.MeasureString(line, probeFont, int.MaxValue, measureFormat).Width <= MaxTextWidth);
+            if (fits)
+            {
+                return size;
+            }
         }
 
-        MetricLevel highestThermal = (MetricLevel)Math.Max((int)snapshot.CpuLevel, (int)snapshot.GpuLevel);
-        return highestThermal switch
-        {
-            MetricLevel.Hot => Color.FromArgb(220, 53, 69),
-            MetricLevel.Warm => Color.FromArgb(217, 119, 6),
-            MetricLevel.Normal => Color.FromArgb(16, 137, 62),
-            _ => Color.FromArgb(71, 85, 105)
-        };
+        return 8.5f;
     }
 
     private void ReplaceCurrentIcon(Icon nextIcon)

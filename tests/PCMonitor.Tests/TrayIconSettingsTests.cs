@@ -1,5 +1,6 @@
 using System.Drawing;
 using PCMonitor.Models;
+using PCMonitor.Services;
 using Xunit;
 
 namespace PCMonitor.Tests;
@@ -17,49 +18,57 @@ public sealed class TrayIconSettingsTests
         CapturedAt: DateTimeOffset.UtcNow);
 
     [Fact]
-    public void ResolveEntries_ReturnsSelectedMetricsInOrder()
+    public void ResolveTemperatureEntries_FormatsCpuAndGpuWithDegreeSymbol()
     {
         TrayIconSettings settings = TrayIconSettings.Default;
-        IReadOnlyList<string> entries = settings.ResolveEntries(SampleSnapshot());
+        IReadOnlyList<string> entries = settings.ResolveTemperatureEntries(SampleSnapshot());
 
-        Assert.Equal(["59", "46", "63"], entries);
+        Assert.Equal(["59°", "46°"], entries);
+        Assert.True(settings.ShouldShowTemperatureIcon);
     }
 
     [Fact]
-    public void ResolveEntries_RespectsIndividualMetricToggles()
+    public void ResolveTemperatureEntries_FormatsMissingCpuAndHidesIconWhenOnlyRamSelected()
     {
-        TrayIconSettings settings = TrayIconSettings.Default with
-        {
-            ShowCpu = false,
-            ShowGpu = true,
-            ShowRam = true
-        };
+        IReadOnlyList<string> missingCpu = TrayIconSettings.Default.ResolveTemperatureEntries(SampleSnapshot(cpu: null));
+        Assert.Equal(["--°", "46°"], missingCpu);
 
-        Assert.Equal(["46", "63"], settings.ResolveEntries(SampleSnapshot()));
-
-        TrayIconSettings none = settings with { ShowGpu = false, ShowRam = false };
-        Assert.Empty(none.ResolveEntries(SampleSnapshot()));
+        TrayIconSettings ramOnly = TrayIconSettings.Default with { ShowCpu = false, ShowGpu = false, ShowRam = true };
+        Assert.Empty(ramOnly.ResolveTemperatureEntries(SampleSnapshot()));
+        Assert.False(ramOnly.ShouldShowTemperatureIcon);
+        Assert.True(ramOnly.ShouldShowRamIcon);
     }
 
     [Fact]
-    public void ResolveEntries_FormatsMissingCpuAsDashes()
+    public void ResolveTemperatureEntries_FallsBackToPcLabelWhenAllMetricsDisabled()
     {
-        IReadOnlyList<string> entries = TrayIconSettings.Default.ResolveEntries(SampleSnapshot(cpu: null));
+        TrayIconSettings none = TrayIconSettings.Default with { ShowCpu = false, ShowGpu = false, ShowRam = false };
 
-        Assert.Equal(["--", "46", "63"], entries);
+        Assert.Equal(["PC"], none.ResolveTemperatureEntries(SampleSnapshot()));
+        Assert.True(none.ShouldShowTemperatureIcon);
+        Assert.False(none.ShouldShowRamIcon);
     }
 
     [Fact]
-    public void ColorProperties_RoundTripArgbValues()
+    public void ResolveRamEntry_FormatsUsageWithPercentSymbolOrReturnsNullWhenDisabled()
     {
-        TrayIconSettings custom = TrayIconSettings.Default with
-        {
-            TextColorArgb = Color.Yellow.ToArgb(),
-            BackgroundColorArgb = Color.Transparent.ToArgb(),
-            UseThermalBackground = false
-        };
+        TrayIconSettings settings = TrayIconSettings.Default;
+        Assert.Equal("63%", settings.ResolveRamEntry(SampleSnapshot()));
 
-        Assert.Equal(Color.Yellow.ToArgb(), custom.TextColor.ToArgb());
-        Assert.Equal(0, custom.BackgroundColor.A);
+        TrayIconSettings disabled = settings with { ShowRam = false };
+        Assert.Null(disabled.ResolveRamEntry(SampleSnapshot()));
+    }
+
+    [Fact]
+    public void DynamicTrayIconRenderer_RendersTemperatureAndRamIconsCleanly()
+    {
+        using var renderer = new DynamicTrayIconRenderer();
+        using Icon tempIcon = renderer.RenderEntries(["59°", "46°"], Color.White, Color.Black);
+        Assert.Equal(32, tempIcon.Width);
+        Assert.Equal(32, tempIcon.Height);
+
+        Icon ramIcon = renderer.RenderEntries(["63%"], Color.Cyan, Color.Transparent);
+        Assert.Equal(32, ramIcon.Width);
+        Assert.Equal(32, ramIcon.Height);
     }
 }

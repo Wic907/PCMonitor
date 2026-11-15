@@ -38,7 +38,8 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
     ];
 
     private readonly ISystemMetricsProvider _metricsProvider;
-    private readonly DynamicTrayIconRenderer _trayRenderer;
+    private readonly DynamicTrayIconRenderer _tempTrayRenderer;
+    private readonly DynamicTrayIconRenderer _ramTrayRenderer;
     private readonly TrayIconSettingsStore _settingsStore;
     private readonly WindowVisibilityController _visibilityController;
     private readonly System.Windows.Forms.Timer _refreshTimer;
@@ -55,7 +56,8 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
     private readonly Button _cpuActionButton;
     private readonly Label _footerLabel;
 
-    private readonly NotifyIcon _notifyIcon;
+    private readonly NotifyIcon _tempTrayIcon;
+    private readonly NotifyIcon _ramTrayIcon;
     private readonly ContextMenuStrip _trayMenu;
     private readonly ToolStripMenuItem _toggleWindowMenuItem;
     private readonly ToolStripMenuItem _toggleTaskbarMenuItem;
@@ -74,7 +76,8 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
     public MainForm(ISystemMetricsProvider metricsProvider)
     {
         _metricsProvider = metricsProvider ?? throw new ArgumentNullException(nameof(metricsProvider));
-        _trayRenderer = new DynamicTrayIconRenderer();
+        _tempTrayRenderer = new DynamicTrayIconRenderer();
+        _ramTrayRenderer = new DynamicTrayIconRenderer();
         _settingsStore = new TrayIconSettingsStore();
         _traySettings = _settingsStore.Load();
         _visibilityController = new WindowVisibilityController(this);
@@ -214,14 +217,14 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
 
         _trayMenu = BuildTrayContextMenu();
 
-        _notifyIcon = new NotifyIcon
-        {
-            Text = "PC Monitor",
-            ContextMenuStrip = _trayMenu,
-            Icon = _trayRenderer.RenderMetricsIcon(_lastSnapshot, _traySettings),
-            Visible = true
-        };
-        _notifyIcon.DoubleClick += (_, _) => _visibilityController.ToggleWindow();
+        _ramTrayIcon = CreateTrayIcon(
+            "PC Monitor · RAM",
+            _ramTrayRenderer.RenderEntries([_traySettings.ResolveRamEntry(_lastSnapshot) ?? "--%"], _traySettings.TextColor, ResolveRamBackground(_lastSnapshot)),
+            _traySettings.ShouldShowRamIcon);
+        _tempTrayIcon = CreateTrayIcon(
+            "PC Monitor · CPU/GPU",
+            _tempTrayRenderer.RenderEntries(_traySettings.ResolveTemperatureEntries(_lastSnapshot), _traySettings.TextColor, ResolveTemperatureBackground(_lastSnapshot)),
+            _traySettings.ShouldShowTemperatureIcon);
 
         _refreshTimer = new System.Windows.Forms.Timer { Interval = DefaultRefreshIntervalMs };
         _refreshTimer.Tick += (_, _) => RefreshMetrics();
@@ -255,7 +258,7 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
             ShowInTaskbar = state.ShowInTaskbar;
         }
 
-        _notifyIcon.Visible = state.ShowTrayIcon;
+        SyncTrayIconsVisibility(state.ShowTrayIcon);
 
         if (state.IsWindowVisible)
         {
@@ -288,10 +291,13 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
         {
             _refreshTimer.Stop();
             _refreshTimer.Dispose();
-            _notifyIcon.Visible = false;
-            _notifyIcon.Dispose();
+            _tempTrayIcon.Visible = false;
+            _tempTrayIcon.Dispose();
+            _ramTrayIcon.Visible = false;
+            _ramTrayIcon.Dispose();
             _trayMenu.Dispose();
-            _trayRenderer.Dispose();
+            _tempTrayRenderer.Dispose();
+            _ramTrayRenderer.Dispose();
             _metricsProvider.Dispose();
         }
 
@@ -405,6 +411,7 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
     {
         _traySettings = updated;
         _settingsStore.Save(_traySettings);
+        SyncTrayIconsVisibility(_visibilityController.State.ShowTrayIcon);
         UpdateTrayIcon(_lastSnapshot);
     }
 
@@ -500,15 +507,71 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
 
     private void UpdateTrayIcon(HardwareSnapshot snapshot)
     {
-        Icon icon = _trayRenderer.RenderMetricsIcon(snapshot, _traySettings);
-        _notifyIcon.Icon = icon;
+        IReadOnlyList<string> tempEntries = _traySettings.ResolveTemperatureEntries(snapshot);
+        if (tempEntries.Count > 0)
+        {
+            _tempTrayIcon.Icon = _tempTrayRenderer.RenderEntries(
+                tempEntries,
+                _traySettings.TextColor,
+                ResolveTemperatureBackground(snapshot));
+        }
 
-        string tooltip = $"CPU: {HardwareSnapshot.FormatTemperature(snapshot.CpuTemperatureC)} | " +
-                         $"GPU: {HardwareSnapshot.FormatTemperature(snapshot.GpuTemperatureC)} | " +
-                         $"RAM: {snapshot.Memory.UsedPercent:0}%";
-        // NotifyIcon.Text is limited to 63 characters on Windows.
-        _notifyIcon.Text = tooltip.Length <= 63 ? tooltip : tooltip[..63];
+        string tempTooltip = $"CPU: {HardwareSnapshot.FormatTemperature(snapshot.CpuTemperatureC)} | " +
+                             $"GPU: {HardwareSnapshot.FormatTemperature(snapshot.GpuTemperatureC)}";
+        _tempTrayIcon.Text = TruncateTooltip(tempTooltip);
+
+        string? ramEntry = _traySettings.ResolveRamEntry(snapshot);
+        if (ramEntry is not null)
+        {
+            _ramTrayIcon.Icon = _ramTrayRenderer.RenderEntries(
+                [ramEntry],
+                _traySettings.TextColor,
+                ResolveRamBackground(snapshot));
+        }
+
+        string ramTooltip = $"RAM: {snapshot.Memory.UsedPercent:0.0}% ({snapshot.Memory.UsedGigabytes:0.0}/{snapshot.Memory.TotalGigabytes:0.0} GB)";
+        _ramTrayIcon.Text = TruncateTooltip(ramTooltip);
     }
+
+    private NotifyIcon CreateTrayIcon(string initialText, Icon initialIcon, bool visible)
+    {
+        var icon = new NotifyIcon
+        {
+            Text = TruncateTooltip(initialText),
+            ContextMenuStrip = _trayMenu,
+            Icon = initialIcon,
+            Visible = visible
+        };
+        icon.DoubleClick += (_, _) => _visibilityController.ToggleWindow();
+        return icon;
+    }
+
+    private void SyncTrayIconsVisibility(bool showTrayIcons)
+    {
+        _tempTrayIcon.Visible = showTrayIcons && _traySettings.ShouldShowTemperatureIcon;
+        _ramTrayIcon.Visible = showTrayIcons && _traySettings.ShouldShowRamIcon;
+    }
+
+    private Color ResolveTemperatureBackground(HardwareSnapshot snapshot)
+    {
+        if (!_traySettings.UseThermalBackground)
+        {
+            return _traySettings.BackgroundColor;
+        }
+
+        MetricLevel highestThermal = (MetricLevel)Math.Max((int)snapshot.CpuLevel, (int)snapshot.GpuLevel);
+        return DynamicTrayIconRenderer.ResolveLevelColor(highestThermal);
+    }
+
+    private Color ResolveRamBackground(HardwareSnapshot snapshot)
+    {
+        return _traySettings.UseThermalBackground
+            ? DynamicTrayIconRenderer.ResolveLevelColor(snapshot.Memory.Level)
+            : _traySettings.BackgroundColor;
+    }
+
+    // NotifyIcon.Text is limited to 63 characters on Windows.
+    private static string TruncateTooltip(string text) => text.Length <= 63 ? text : text[..63];
 
     private void OnMainFormResize(object? sender, EventArgs e)
     {

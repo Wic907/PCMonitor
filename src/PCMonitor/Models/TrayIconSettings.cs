@@ -3,7 +3,7 @@ using System.Drawing;
 namespace PCMonitor.Models;
 
 /// <summary>
-/// User preferences controlling which measurements and colors appear on the system tray icon.
+/// User preferences controlling which measurements and colors appear on the system tray icons.
 /// </summary>
 public sealed record TrayIconSettings(
     bool ShowCpu,
@@ -25,35 +25,62 @@ public sealed record TrayIconSettings(
 
     public Color BackgroundColor => Color.FromArgb(BackgroundColorArgb);
 
+    public bool HasAnyMetricEnabled => ShowCpu || ShowGpu || ShowRam;
+
+    public bool ShouldShowTemperatureIcon => ShowCpu || ShowGpu || !HasAnyMetricEnabled;
+
+    public bool ShouldShowRamIcon => ShowRam;
+
     /// <summary>
-    /// Formats the enabled measurements in fixed order (CPU, GPU, RAM) for compact tray rendering.
+    /// Formats the enabled CPU/GPU temperatures with the degree symbol for the thermal tray icon.
+    /// Falls back to ["PC"] when all metrics are disabled so the tray menu stays reachable.
     /// </summary>
-    public IReadOnlyList<string> ResolveEntries(HardwareSnapshot snapshot)
+    public IReadOnlyList<string> ResolveTemperatureEntries(HardwareSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
 
-        var entries = new List<string>(capacity: 3);
+        var entries = new List<string>(capacity: 2);
 
         if (ShowCpu)
         {
-            entries.Add(FormatRoundedValue(snapshot.CpuTemperatureC));
+            entries.Add($"{FormatRoundedTemperature(snapshot.CpuTemperatureC)}°");
         }
 
         if (ShowGpu)
         {
-            entries.Add(FormatRoundedValue(snapshot.GpuTemperatureC));
+            entries.Add($"{FormatRoundedTemperature(snapshot.GpuTemperatureC)}°");
         }
 
-        if (ShowRam)
+        if (entries.Count == 0 && !ShowRam)
         {
-            double clampedRam = Math.Clamp(snapshot.Memory.UsedPercent, 0.0, 100.0);
-            entries.Add(double.IsNaN(snapshot.Memory.UsedPercent) ? "--" : $"{Math.Round(clampedRam):0}");
+            entries.Add("PC");
         }
 
         return entries;
     }
 
-    private static string FormatRoundedValue(double? value)
+    /// <summary>
+    /// Formats the RAM usage percentage with the percent symbol for the RAM tray icon.
+    /// </summary>
+    public string? ResolveRamEntry(HardwareSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+
+        if (!ShowRam)
+        {
+            return null;
+        }
+
+        if (double.IsNaN(snapshot.Memory.UsedPercent) || snapshot.Memory.UsedPercent < 0)
+        {
+            return "--%";
+        }
+
+        double clamped = Math.Clamp(snapshot.Memory.UsedPercent, 0.0, 100.0);
+        return $"{Math.Round(clamped):0}%";
+    }
+
+    private static string FormatRoundedTemperature(double? value)
     {
         if (value is null || double.IsNaN(value.Value))
         {
