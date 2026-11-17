@@ -78,3 +78,14 @@ dotnet run --project src/PCMonitor/PCMonitor.csproj
 # Publicar un único .exe portable (puedes copiarlo a Descargas o Escritorio)
 dotnet publish src/PCMonitor/PCMonitor.csproj -c Release -o publish
 ```
+
+### Compilar y publicar para Linux (Debian / Ubuntu x64)
+
+```bash
+# Ejecutar tests unitarios de Linux
+dotnet test tests/PCMonitor.Linux.Tests/PCMonitor.Linux.Tests.csproj -c Release
+
+# Publicar un único ejecutable autocontenido para Debian/Ubuntu (linux-x64)
+dotnet publish src/PCMonitor.Linux/PCMonitor.Linux.csproj -c Release -r linux-x64 -o publish-linux
+```
+

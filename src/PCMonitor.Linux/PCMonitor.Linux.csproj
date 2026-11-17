@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>PCMonitor</AssemblyName>
+    <RootNamespace>PCMonitor</RootNamespace>
+    <ApplicationIcon>..\PCMonitor\Assets\pc-monitor.ico</ApplicationIcon>
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <SelfContained>true</SelfContained>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AvaloniaResource Include="..\PCMonitor\Assets\pc-monitor.ico" Link="Assets\pc-monitor.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\PCMonitor\Models\HardwareSnapshot.cs" Link="Models\HardwareSnapshot.cs" />
+    <Compile Include="..\PCMonitor\Models\MetricRangeTracker.cs" Link="Models\MetricRangeTracker.cs" />
+    <Compile Include="..\PCMonitor\Models\TrayIconSettings.cs" Link="Models\TrayIconSettings.cs" />
+    <Compile Include="..\PCMonitor\Services\ISystemMetricsProvider.cs" Link="Services\ISystemMetricsProvider.cs" />
+    <Compile Include="..\PCMonitor\Services\TrayIconSettingsStore.cs" Link="Services\TrayIconSettingsStore.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.2.3" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.2.3" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.2.3" />
+    <PackageReference Include="SkiaSharp" Version="2.88.9" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="2.88.9" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,136 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="using:PCMonitor.UI"
+        x:Class="PCMonitor.UI.MainWindow"
+        Title="PC Monitor"
+        Width="470"
+        Height="565"
+        MinWidth="450"
+        MinHeight="540"
+        CanResize="False"
+        WindowStartupLocation="CenterScreen"
+        Background="#F8FAFC"
+        Foreground="#1E293B">
+
+  <DockPanel LastChildFill="True">
+    <!-- Top Menu -->
+    <Menu DockPanel.Dock="Top" Background="#E2E8F0" BorderBrush="#CBD5E1" BorderThickness="0,0,0,1">
+      <MenuItem Header="_Archivo">
+        <MenuItem Header="Reiniciar Mín/Máx" Click="OnResetMinMaxClick" />
+        <MenuItem Header="Ocultar a bandeja" Click="OnHideToTrayClick" />
+        <Separator />
+        <MenuItem Header="Salir" Click="OnExitClick" />
+      </MenuItem>
+
+      <MenuItem Header="_Opciones">
+        <MenuItem x:Name="MenuShowTaskbar"
+                  Header="Mostrar icono en barra de tareas"
+                  ToggleType="CheckBox"
+                  IsChecked="True"
+                  Click="OnMenuToggleTaskbarClick" />
+        <MenuItem x:Name="MenuShowTray"
+                  Header="Mostrar iconos en la bandeja"
+                  ToggleType="CheckBox"
+                  IsChecked="True"
+                  Click="OnMenuToggleTrayClick" />
+        <MenuItem x:Name="MenuMinimizeToTray"
+                  Header="Ocultar a bandeja al minimizar o cerrar"
+                  ToggleType="CheckBox"
+                  IsChecked="True"
+                  Click="OnMenuToggleMinimizeToTrayClick" />
+      </MenuItem>
+
+      <MenuItem x:Name="IconsMenu" Header="_Iconos">
+        <MenuItem x:Name="MenuShowCpu"
+                  Header="Temperatura CPU (°C)"
+                  ToggleType="CheckBox"
+                  Click="OnToggleCpuMetricClick" />
+        <MenuItem x:Name="MenuShowGpu"
+                  Header="Temperatura GPU (°C)"
+                  ToggleType="CheckBox"
+                  Click="OnToggleGpuMetricClick" />
+        <MenuItem x:Name="MenuShowRam"
+                  Header="Consumo RAM (%)"
+                  ToggleType="CheckBox"
+                  Click="OnToggleRamMetricClick" />
+        <Separator />
+        <MenuItem x:Name="MenuTextColorRoot" Header="Color de texto" />
+        <MenuItem x:Name="MenuBgColorRoot" Header="Color de fondo" />
+      </MenuItem>
+
+      <MenuItem Header="A_yuda">
+        <MenuItem Header="Acerca de PC Monitor" Click="OnAboutClick" />
+      </MenuItem>
+    </Menu>
+
+    <!-- Bottom Status Bar -->
+    <Border DockPanel.Dock="Bottom"
+            Background="#E2E8F0"
+            BorderBrush="#CBD5E1"
+            BorderThickness="0,1,0,0"
+            Padding="10,4">
+      <Grid ColumnDefinitions="Auto,*">
+        <TextBlock x:Name="StatusReadingText"
+                   Grid.Column="0"
+                   Text="Iniciando lecturas..."
+                   FontSize="11.5"
+                   Foreground="#334155" />
+        <TextBlock x:Name="StatusSensorText"
+                   Grid.Column="1"
+                   Text="Sensores Linux: comprobando..."
+                   FontSize="11.5"
+                   Foreground="#334155"
+                   HorizontalAlignment="Right"
+                   TextTrimming="CharacterEllipsis" />
+      </Grid>
+    </Border>
+
+    <!-- Main Content -->
+    <StackPanel Margin="10,8,10,6" Spacing="0">
+      <ui:MetricCardView x:Name="CpuCard" CardTitle="Procesador (CPU)" />
+      <ui:MetricCardView x:Name="GpuCard" CardTitle="Tarjeta gráfica (GPU)" />
+      <ui:MetricCardView x:Name="RamCard" CardTitle="Memoria física (RAM)" />
+
+      <Border BorderBrush="#CBD5E1"
+              BorderThickness="1"
+              CornerRadius="4"
+              Background="#F1F5F9"
+              Padding="10,7,10,8"
+              Margin="0,2,0,0">
+        <StackPanel Spacing="4">
+          <TextBlock Text="Barra de tareas y bandeja"
+                     FontSize="12"
+                     FontWeight="Bold"
+                     Foreground="#1E293B" />
+
+          <CheckBox x:Name="ShowTaskbarCheckBox"
+                    Content="Mostrar icono en la barra de tareas"
+                    IsChecked="True"
+                    FontSize="12"
+                    IsCheckedChanged="OnShowTaskbarChanged" />
+          <CheckBox x:Name="ShowTrayCheckBox"
+                    Content="Mostrar iconos en la bandeja del sistema"
+                    IsChecked="True"
+                    FontSize="12"
+                    IsCheckedChanged="OnShowTrayChanged" />
+          <CheckBox x:Name="MinimizeToTrayCheckBox"
+                    Content="Ocultar a la bandeja al minimizar o cerrar"
+                    IsChecked="True"
+                    FontSize="12"
+                    IsCheckedChanged="OnMinimizeToTrayChanged" />
+
+          <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
+            <Button x:Name="HideToTrayButton"
+                    Content="Ocultar a bandeja"
+                    Padding="12,5"
+                    Click="OnHideToTrayClick" />
+            <Button x:Name="ConfigureIconsButton"
+                    Content="Configurar iconos"
+                    Padding="12,5"
+                    Click="OnConfigureIconsClick" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </DockPanel>
+</Window>

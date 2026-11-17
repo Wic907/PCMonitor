@@ -1,0 +1,71 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="PCMonitor.UI.MetricCardView">
+  <Border BorderBrush="#CBD5E1"
+          BorderThickness="1"
+          CornerRadius="4"
+          Background="#F1F5F9"
+          Padding="10,7,10,8"
+          Margin="0,0,0,8">
+    <StackPanel Spacing="4">
+      <TextBlock x:Name="TitleText"
+                 Text="Métrica"
+                 FontSize="12"
+                 FontWeight="Bold"
+                 Foreground="#1E293B" />
+
+      <TextBlock x:Name="DeviceText"
+                 Text="Modelo: Detectando..."
+                 FontSize="11.5"
+                 Foreground="#334155"
+                 TextTrimming="CharacterEllipsis" />
+
+      <Border Background="White"
+              BorderBrush="#94A3B8"
+              BorderThickness="1"
+              CornerRadius="2"
+              Padding="8,4">
+        <Grid ColumnDefinitions="Auto,Auto,*">
+          <TextBlock Grid.Column="0"
+                     Text="Actual:"
+                     FontSize="12"
+                     Foreground="#475569"
+                     VerticalAlignment="Center"
+                     Margin="0,0,8,0" />
+          <TextBlock x:Name="ValueText"
+                     Grid.Column="1"
+                     Text="--"
+                     FontSize="17"
+                     FontWeight="Bold"
+                     FontFamily="DejaVu Sans Mono, Liberation Mono, Consolas, monospace"
+                     Foreground="#475569"
+                     VerticalAlignment="Center"
+                     MinWidth="88" />
+          <TextBlock x:Name="RangeText"
+                     Grid.Column="2"
+                     Text="Mín: --   Máx: --"
+                     FontSize="11.5"
+                     Foreground="#475569"
+                     HorizontalAlignment="Right"
+                     VerticalAlignment="Center"
+                     TextTrimming="CharacterEllipsis" />
+        </Grid>
+      </Border>
+
+      <ProgressBar x:Name="MetricBar"
+                   Minimum="0"
+                   Maximum="100"
+                   Value="0"
+                   Height="6"
+                   MinHeight="6"
+                   Background="#CBD5E1"
+                   Foreground="#15803D" />
+
+      <TextBlock x:Name="DetailText"
+                 Text=""
+                 FontSize="11"
+                 Foreground="#475569"
+                 TextTrimming="CharacterEllipsis" />
+    </StackPanel>
+  </Border>
+</UserControl>
