@@ -5,6 +5,9 @@ obj/
 *.suo
 publish/
 publish-linux/
+publish-win/
 build-deb/
-*.deb
-*.tar.gz
+/*.deb
+/*.tar.gz
+!downloads/**
+

@@ -14,12 +14,29 @@ Este repositorio contiene:
 
 ---
 
+## Descargas directas (`downloads/`)
+
+Todos los instaladores y ejecutables compilados listos para descargar están organizados en la carpeta **[`downloads/`](downloads/README.md)**:
+
+- **Windows (x64):** [`downloads/windows/PCMonitor-win-x64.exe`](downloads/windows/PCMonitor-win-x64.exe)
+- **Linux Debian/Ubuntu (Instalador `.deb`):** [`downloads/linux/pcmonitor_1.0.0_amd64.deb`](downloads/linux/pcmonitor_1.0.0_amd64.deb)
+- **Linux Debian/Ubuntu (Portable `.tar.gz` + `install.sh`):** [`downloads/linux/PCMonitor-linux-x64-portable.tar.gz`](downloads/linux/PCMonitor-linux-x64-portable.tar.gz)
+
+---
+
 ## Estructura del repositorio
 
 ```text
 PCMonitor/
 ├── README.md
 ├── PCMonitor.sln
+├── downloads/                                # Ejecutables e instaladores listos para descargar
+│   ├── README.md
+│   ├── windows/
+│   │   └── PCMonitor-win-x64.exe
+│   └── linux/
+│       ├── pcmonitor_1.0.0_amd64.deb
+│       └── PCMonitor-linux-x64-portable.tar.gz
 ├── docs/
 │   └── core-temp-analysis.md                 # Cómo funciona Core Temp y sus funciones clave
 ├── src/
