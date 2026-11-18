@@ -161,4 +161,50 @@ public sealed class LinuxMetricsAndRendererTests
         Assert.Equal("85°", TrayIconSettings.Default.ResolveCpuEntry(snapshot));
         Assert.Equal(["61°", "50%"], TrayIconSettings.Default.ResolveGpuRamEntries(snapshot));
     }
+
+    [Fact]
+    public void LinuxAutostartService_EnableAndDisable_WritesAndRemovesDesktopEntryWithMinimizedFlag()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"pcmonitor-autostart-{Guid.NewGuid():N}");
+        string desktopPath = Path.Combine(tempDir, "pcmonitor.desktop");
+
+        try
+        {
+            var service = new LinuxAutostartService(
+                autostartFilePath: desktopPath,
+                executablePathResolver: () => "/usr/bin/pcmonitor");
+
+            Assert.False(service.IsEnabled());
+
+            service.SetEnabled(true, startMinimizedToTray: true);
+            Assert.True(service.IsEnabled());
+            Assert.True(File.Exists(desktopPath));
+
+            string content = File.ReadAllText(desktopPath);
+            Assert.Contains("Exec=/usr/bin/pcmonitor --minimized", content, StringComparison.Ordinal);
+            Assert.Contains("X-GNOME-Autostart-enabled=true", content, StringComparison.Ordinal);
+
+            service.SetEnabled(false);
+            Assert.False(service.IsEnabled());
+            Assert.False(File.Exists(desktopPath));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("--minimized", true)]
+    [InlineData("--tray", true)]
+    [InlineData("--hidden", true)]
+    [InlineData("-m", true)]
+    [InlineData("--other", false)]
+    public void ShouldStartMinimized_RecognizesTrayStartupFlags(string flag, bool expected)
+    {
+        Assert.Equal(expected, App.ShouldStartMinimized([flag]));
+    }
 }

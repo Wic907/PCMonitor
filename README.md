@@ -79,7 +79,7 @@ dotnet run --project src/PCMonitor/PCMonitor.csproj
 dotnet publish src/PCMonitor/PCMonitor.csproj -c Release -o publish
 ```
 
-### Compilar y publicar para Linux (Debian / Ubuntu x64)
+### Compilar, empaquetar e instalar en Linux (Debian / Ubuntu x64)
 
 ```bash
 # Ejecutar tests unitarios de Linux
@@ -87,5 +87,18 @@ dotnet test tests/PCMonitor.Linux.Tests/PCMonitor.Linux.Tests.csproj -c Release
 
 # Publicar un único ejecutable autocontenido para Debian/Ubuntu (linux-x64)
 dotnet publish src/PCMonitor.Linux/PCMonitor.Linux.csproj -c Release -r linux-x64 -o publish-linux
+
+# Generar paquete instalador nativo Debian/Ubuntu (.deb)
+chmod +x packaging/build-deb.sh packaging/install.sh
+./packaging/build-deb.sh publish-linux 1.0.0
+
+# Instalar el paquete .deb en Debian / Ubuntu
+sudo apt install ./pcmonitor_1.0.0_amd64.deb
 ```
+
+#### Inicio automático mostrando solo los iconos de la barra
+- **Desde la interfaz o la bandeja:** Marca la casilla **`Ejecutar al inicio automáticamente (solo iconos en barra)`** en la ventana principal, en el menú `Opciones` o haciendo clic derecho sobre los iconos de la bandeja. Esto crea/actualiza `~/.config/autostart/pcmonitor.desktop` ejecutando `pcmonitor --minimized`.
+- **Desde el instalador por script (`install.sh`):** Si usas el archivo portable `PCMonitor-linux-x64.tar.gz`, ejecuta `./install.sh` (te preguntará si deseas activar el inicio automático en modo solo iconos, o puedes pasar `./install.sh --autostart`).
+- **Por línea de comandos:** Puedes lanzar `pcmonitor --minimized` (o `--tray`) para que arranque directamente oculto mostrando únicamente los dos iconos dinámicos en la barra del sistema.
+
 

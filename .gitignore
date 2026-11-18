@@ -4,3 +4,7 @@ obj/
 *.user
 *.suo
 publish/
+publish-linux/
+build-deb/
+*.deb
+*.tar.gz

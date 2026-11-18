@@ -9,6 +9,7 @@ on:
       - 'src/PCMonitor/Services/ISystemMetricsProvider.cs'
       - 'src/PCMonitor/Services/TrayIconSettingsStore.cs'
       - 'tests/PCMonitor.Linux.Tests/**'
+      - 'packaging/**'
       - '.github/workflows/build-linux.yml'
   workflow_dispatch:
 
@@ -31,11 +32,21 @@ jobs:
       - name: Publish single-file executable
         run: dotnet publish src/PCMonitor.Linux/PCMonitor.Linux.csproj -c Release -r linux-x64 -o publish-linux
 
-      - name: Package tar.gz
-        run: tar -czvf PCMonitor-linux-x64.tar.gz -C publish-linux PCMonitor
+      - name: Build Debian/Ubuntu (.deb) installer and portable archive
+        run: |
+          chmod +x packaging/build-deb.sh packaging/install.sh
+          ./packaging/build-deb.sh publish-linux 1.0.0
+          cp packaging/install.sh publish-linux/install.sh
+          tar -czvf PCMonitor-linux-x64.tar.gz -C publish-linux PCMonitor install.sh
 
-      - name: Upload Linux executable artifact
+      - name: Upload Debian/Ubuntu .deb installer
         uses: actions/upload-artifact@v4
         with:
-          name: PCMonitor-linux-x64
+          name: pcmonitor-debian-ubuntu-deb
+          path: pcmonitor_1.0.0_amd64.deb
+
+      - name: Upload Linux portable bundle (executable + install.sh)
+        uses: actions/upload-artifact@v4
+        with:
+          name: PCMonitor-linux-x64-portable
           path: PCMonitor-linux-x64.tar.gz

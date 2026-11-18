@@ -4,9 +4,9 @@
         x:Class="PCMonitor.UI.MainWindow"
         Title="PC Monitor"
         Width="470"
-        Height="565"
+        Height="590"
         MinWidth="450"
-        MinHeight="540"
+        MinHeight="565"
         CanResize="False"
         WindowStartupLocation="CenterScreen"
         Background="#F8FAFC"
@@ -23,6 +23,12 @@
       </MenuItem>
 
       <MenuItem Header="_Opciones">
+        <MenuItem x:Name="MenuAutostart"
+                  Header="Iniciar automáticamente al arrancar (solo iconos)"
+                  ToggleType="CheckBox"
+                  IsChecked="False"
+                  Click="OnMenuToggleAutostartClick" />
+        <Separator />
         <MenuItem x:Name="MenuShowTaskbar"
                   Header="Mostrar icono en barra de tareas"
                   ToggleType="CheckBox"
@@ -98,11 +104,16 @@
               Padding="10,7,10,8"
               Margin="0,2,0,0">
         <StackPanel Spacing="4">
-          <TextBlock Text="Barra de tareas y bandeja"
+          <TextBlock Text="Barra de tareas, bandeja e inicio"
                      FontSize="12"
                      FontWeight="Bold"
                      Foreground="#1E293B" />
 
+          <CheckBox x:Name="AutostartCheckBox"
+                    Content="Ejecutar al inicio automáticamente (solo iconos en barra)"
+                    IsChecked="False"
+                    FontSize="12"
+                    IsCheckedChanged="OnAutostartChanged" />
           <CheckBox x:Name="ShowTaskbarCheckBox"
                     Content="Mostrar icono en la barra de tareas"
                     IsChecked="True"

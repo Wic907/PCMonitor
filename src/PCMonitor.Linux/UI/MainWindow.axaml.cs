@@ -40,6 +40,7 @@ public sealed partial class MainWindow : Window
     private readonly ISystemMetricsProvider _metricsProvider;
     private readonly Action _shutdownAction;
     private readonly TrayIconSettingsStore _settingsStore = new();
+    private readonly LinuxAutostartService _autostartService = new();
     private readonly MetricRangeTracker _rangeTracker = new();
     private readonly DispatcherTimer _refreshTimer;
     private readonly DispatcherTimer _cpuBlinkTimer;
@@ -47,6 +48,7 @@ public sealed partial class MainWindow : Window
     private readonly TrayIcon _cpuTrayIcon;
     private readonly TrayIcon _gpuRamTrayIcon;
     private readonly NativeMenuItem _trayToggleWindowItem;
+    private readonly NativeMenuItem _trayAutostartItem;
     private readonly NativeMenuItem _trayCpuMetricItem;
     private readonly NativeMenuItem _trayGpuMetricItem;
     private readonly NativeMenuItem _trayRamMetricItem;
@@ -63,7 +65,10 @@ public sealed partial class MainWindow : Window
     private bool _cpuBlinkRedPhase;
     private bool _allowExit;
 
-    public MainWindow(ISystemMetricsProvider metricsProvider, Action shutdownAction)
+    public MainWindow(
+        ISystemMetricsProvider metricsProvider,
+        Action shutdownAction,
+        bool startMinimizedToTray = false)
     {
         _metricsProvider = metricsProvider ?? throw new ArgumentNullException(nameof(metricsProvider));
         _shutdownAction = shutdownAction ?? throw new ArgumentNullException(nameof(shutdownAction));
@@ -73,8 +78,20 @@ public sealed partial class MainWindow : Window
         LoadWindowIcon();
         BuildColorSubmenus();
 
-        _trayToggleWindowItem = new NativeMenuItem("Ocultar ventana");
+        if (startMinimizedToTray)
+        {
+            ShowInTaskbar = false;
+            _showTrayIcons = true;
+        }
+
+        _trayToggleWindowItem = new NativeMenuItem(startMinimizedToTray ? "Mostrar ventana" : "Ocultar ventana");
         _trayToggleWindowItem.Click += (_, _) => ToggleWindowVisibility();
+
+        _trayAutostartItem = new NativeMenuItem("Iniciar al arrancar (solo iconos)")
+        {
+            ToggleType = NativeMenuItemToggleType.CheckBox
+        };
+        _trayAutostartItem.Click += (_, _) => ToggleAutostart();
 
         _trayCpuMetricItem = new NativeMenuItem("Temperatura CPU (°C)") { ToggleType = NativeMenuItemToggleType.CheckBox };
         _trayCpuMetricItem.Click += (_, _) => UpdateTraySettings(_traySettings with { ShowCpu = !_traySettings.ShowCpu });
@@ -192,6 +209,7 @@ public sealed partial class MainWindow : Window
     {
         var menu = new NativeMenu();
         menu.Items.Add(_trayToggleWindowItem);
+        menu.Items.Add(_trayAutostartItem);
         menu.Items.Add(new NativeMenuItemSeparator());
         menu.Items.Add(_trayCpuMetricItem);
         menu.Items.Add(_trayGpuMetricItem);
@@ -340,6 +358,12 @@ public sealed partial class MainWindow : Window
         _isUpdatingChecks = true;
         try
         {
+            bool autostartEnabled = _autostartService.IsEnabled();
+
+            AutostartCheckBox.IsChecked = autostartEnabled;
+            MenuAutostart.IsChecked = autostartEnabled;
+            _trayAutostartItem.IsChecked = autostartEnabled;
+
             ShowTaskbarCheckBox.IsChecked = ShowInTaskbar;
             ShowTrayCheckBox.IsChecked = _showTrayIcons;
             MinimizeToTrayCheckBox.IsChecked = _minimizeToTray;
@@ -387,6 +411,7 @@ public sealed partial class MainWindow : Window
         }
         else
         {
+            ShowInTaskbar = true;
             Show();
             WindowState = WindowState.Normal;
             Activate();
@@ -402,7 +427,15 @@ public sealed partial class MainWindow : Window
             UpdateTrayIcons(_lastSnapshot);
         }
 
+        ShowInTaskbar = false;
         Hide();
+        SyncOptionChecks();
+    }
+
+    private void ToggleAutostart()
+    {
+        bool nextState = !_autostartService.IsEnabled();
+        _autostartService.SetEnabled(nextState, startMinimizedToTray: true);
         SyncOptionChecks();
     }
 
@@ -434,6 +467,15 @@ public sealed partial class MainWindow : Window
     private void OnHideToTrayClick(object? sender, RoutedEventArgs e) => HideToTray();
 
     private void OnExitClick(object? sender, RoutedEventArgs e) => ExitApplication();
+
+    private void OnAutostartChanged(object? sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingChecks) return;
+        _autostartService.SetEnabled(AutostartCheckBox.IsChecked == true, startMinimizedToTray: true);
+        SyncOptionChecks();
+    }
+
+    private void OnMenuToggleAutostartClick(object? sender, RoutedEventArgs e) => ToggleAutostart();
 
     private void OnShowTaskbarChanged(object? sender, RoutedEventArgs e)
     {
@@ -532,7 +574,7 @@ public sealed partial class MainWindow : Window
                     },
                     new TextBlock
                     {
-                        Text = "Monitor de temperatura CPU, GPU y uso de RAM en tiempo real con iconos dinámicos en la bandeja.",
+                        Text = "Monitor de temperatura CPU, GPU y uso de RAM en tiempo real con iconos dinámicos en la bandeja y arranque automático.",
                         TextWrapping = TextWrapping.Wrap,
                         FontSize = 12
                     }
