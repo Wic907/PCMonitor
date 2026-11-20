@@ -19,7 +19,9 @@ Este repositorio contiene:
    - **Control de visibilidad e inicio automático en modo silencioso (solo iconos en barra)**:
      - Ocultar o mostrar el icono de la ventana en la barra de tareas.
      - Ocultar a la bandeja al minimizar o al cerrar la ventana.
-     - **Inicio automático en Linux (`--minimized` / `--tray`):** opción integrada en la ventana principal, menú `Opciones` y menú de bandeja para ejecutar `PCMonitor` automáticamente al iniciar sesión en Debian/Ubuntu mostrando **únicamente los iconos en la barra** (gestionado mediante `~/.config/autostart/pcmonitor.desktop`).
+     - **Inicio automático autónomo en Windows y Linux (`--minimized` / `--tray`):** opción integrada en la ventana principal, menú `Opciones`, menú de bandeja e instaladores para ejecutar `PCMonitor` automáticamente al iniciar sesión mostrando **únicamente los iconos en la barra**:
+       - En **Windows:** registra una tarea en el Programador de tareas (`PCMonitorAutostart`) con privilegios elevados (`HighestAvailable`) y `--minimized` para arrancar de forma autónoma sin que el UAC lo bloquee (y sin restricciones con batería).
+       - En **Linux:** gestiona `~/.config/autostart/pcmonitor.desktop` ejecutando `/usr/bin/pcmonitor --minimized`.
 
 ---
 
@@ -29,8 +31,10 @@ Todos los ejecutables e instaladores compilados están listos para descargar en 
 
 | Plataforma | Archivo en el repositorio | Tipo | Tamaño aprox. |
 | :--- | :--- | :--- | :--- |
-| **Windows 10 / 11 (x64)** | [`downloads/windows/PCMonitor-win-x64.exe`](downloads/windows/PCMonitor-win-x64.exe) | Ejecutable único portable (`.exe`) | `5.1 MB` |
-| **Linux Debian / Ubuntu (x64)** | [`downloads/linux/pcmonitor_1.0.0_amd64.deb`](downloads/linux/pcmonitor_1.0.0_amd64.deb) | Instalador nativo Debian/Ubuntu (`.deb`) | `27 MB` |
+| **Windows 10 / 11 (x64)** | [`downloads/windows/PCMonitor-Setup-1.0.0.exe`](downloads/windows/PCMonitor-Setup-1.0.0.exe) | **Instalador gráfico nativo** (Inno Setup + inicio automático) | `3.7 MB` |
+| **Windows 10 / 11 (x64)** | [`downloads/windows/PCMonitor-win-x64-portable.zip`](downloads/windows/PCMonitor-win-x64-portable.zip) | Portable `.exe` + script `Install-PCMonitor.bat` / `install.ps1` | `2.2 MB` |
+| **Windows 10 / 11 (x64)** | [`downloads/windows/PCMonitor-win-x64.exe`](downloads/windows/PCMonitor-win-x64.exe) | Ejecutable único portable directo (`.exe`) | `5.2 MB` |
+| **Linux Debian / Ubuntu (x64)** | [`downloads/linux/pcmonitor_1.0.0_amd64.deb`](downloads/linux/pcmonitor_1.0.0_amd64.deb) | **Instalador nativo** Debian/Ubuntu (`.deb`) | `27 MB` |
 | **Linux Debian / Ubuntu (x64)** | [`downloads/linux/PCMonitor-linux-x64-portable.tar.gz`](downloads/linux/PCMonitor-linux-x64-portable.tar.gz) | Binario autocontenido + `install.sh` (`.tar.gz`) | `36 MB` |
 
 ---
@@ -60,23 +64,30 @@ PCMonitor/
 ├── PCMonitor.sln
 ├── .github/
 │   └── workflows/
-│       └── build-linux.yml                   # CI en GitHub Actions (tests + .deb + .tar.gz)
+│       ├── build-windows.yml                 # CI en Windows (tests + Inno Setup + portable ZIP)
+│       └── build-linux.yml                   # CI en Linux (tests + .deb + .tar.gz)
 ├── downloads/                                # Ejecutables e instaladores listos para descargar
 │   ├── README.md
 │   ├── windows/
+│   │   ├── PCMonitor-Setup-1.0.0.exe
+│   │   ├── PCMonitor-win-x64-portable.zip
 │   │   └── PCMonitor-win-x64.exe
 │   └── linux/
 │       ├── pcmonitor_1.0.0_amd64.deb
 │       └── PCMonitor-linux-x64-portable.tar.gz
-├── packaging/                                # Scripts de empaquetado e instalación para Linux
-│   ├── build-deb.sh                          # Genera el paquete pcmonitor_1.0.0_amd64.deb
-│   └── install.sh                            # Instalador interactivo con opción de autostart
+├── packaging/                                # Scripts de empaquetado e instalación
+│   ├── build-deb.sh                          # Genera pcmonitor_1.0.0_amd64.deb (Linux)
+│   ├── install.sh                            # Instalador interactivo Linux
+│   └── windows/
+│       ├── PCMonitor.iss                     # Script Inno Setup 6 (PCMonitor-Setup-1.0.0.exe)
+│       ├── install.ps1                       # Instalador interactivo PowerShell (Windows)
+│       └── Install-PCMonitor.bat             # Lanzador directo para install.ps1
 ├── docs/
 │   └── core-temp-analysis.md                 # Ingeniería inversa detallada de Core Temp
 ├── src/
 │   ├── PCMonitor/                            # Aplicación nativa Windows (.NET 8 WinForms)
 │   │   ├── PCMonitor.csproj
-│   │   ├── Program.cs
+│   │   ├── Program.cs                        # Soporte de arranque en bandeja (--minimized)
 │   │   ├── app.manifest                      # Solicita elevación UAC (requireAdministrator)
 │   │   ├── Assets/
 │   │   │   └── pc-monitor.ico                # Icono personalizado del ejecutable
@@ -90,6 +101,7 @@ PCMonitor/
 │   │   │   ├── LibreHardwareMetricsProvider.cs
 │   │   │   ├── DynamicTrayIconRenderer.cs
 │   │   │   ├── TrayIconSettingsStore.cs
+│   │   │   ├── WindowsAutostartService.cs    # Tarea programada elevada (schtasks + --minimized)
 │   │   │   └── WindowVisibilityController.cs
 │   │   └── UI/
 │   │       ├── MetricCardControl.cs
@@ -109,7 +121,7 @@ PCMonitor/
 │           ├── MetricCardView.axaml(.cs)
 │           └── MainWindow.axaml(.cs)
 └── tests/
-    ├── PCMonitor.Tests/                      # Tests unitarios del proyecto Windows
+    ├── PCMonitor.Tests/                      # Tests unitarios del proyecto Windows (incluye autostart)
     └── PCMonitor.Linux.Tests/                # Tests unitarios de sensores, iconos y autostart Linux
 ```
 
@@ -117,14 +129,32 @@ PCMonitor/
 
 ## Instalación y compilación en Windows (10 / 11 x64)
 
-- **Requisitos:** .NET 8 Desktop Runtime (para ejecutar el `.exe`) o .NET 8 SDK para compilar, y el driver **`PawnIO`** (`winget install namazso.PawnIO`) para que Windows 11 con HVCI / Defender permita leer los MSR térmicos de la CPU.
+- **Requisitos:** .NET 8 Desktop Runtime (para ejecutar la app) o .NET 8 SDK para compilar, y el driver **`PawnIO`** (`winget install namazso.PawnIO`) para que Windows 11 con HVCI / Defender permita leer los MSR térmicos de la CPU.
+
+### 1. Instalar directamente desde `downloads/windows/`
+
+- **Instalador gráfico nativo (recomendado):** ejecuta [`downloads/windows/PCMonitor-Setup-1.0.0.exe`](downloads/windows/PCMonitor-Setup-1.0.0.exe). Durante el asistente puedes dejar marcada la opción **"Iniciar PC Monitor automáticamente al arrancar Windows (solo iconos en la barra)"**.
+- **Instalador por script:** descomprime [`downloads/windows/PCMonitor-win-x64-portable.zip`](downloads/windows/PCMonitor-win-x64-portable.zip) y haz doble clic en `Install-PCMonitor.bat` (o ejecuta `.\install.ps1 -Autostart` en PowerShell).
+
+### 2. Configurar inicio automático mostrando solo los iconos de la barra en Windows
+
+Al igual que en Linux, puedes activar o desactivar el arranque autónomo en cualquier momento desde:
+- La casilla **`Ejecutar al inicio automáticamente (solo iconos en barra)`** en la ventana principal.
+- El menú superior **`Opciones -> Iniciar automáticamente al arrancar (solo iconos)`**.
+- El menú contextual haciendo **clic derecho sobre los iconos de la bandeja** (`Iniciar al arrancar (solo iconos)`).
+- Por línea de comandos: `PCMonitor.exe --minimized` (o `--tray`, `--hidden`, `-m`).
+
+### 3. Compilar y generar el instalador desde el código fuente
 
 ```powershell
 # Ejecutar tests unitarios
 dotnet test PCMonitor.sln -c Release
 
 # Compilar y publicar un único .exe portable
-dotnet publish src/PCMonitor/PCMonitor.csproj -c Release -r win-x64 -o publish
+dotnet publish src/PCMonitor/PCMonitor.csproj -c Release -r win-x64 -o publish-win
+
+# Compilar el instalador gráfico con Inno Setup 6
+iscc /DAppVersion=1.0.0 /DPublishDir=..\..\publish-win /DOutputDirPath=..\.. packaging\windows\PCMonitor.iss
 ```
 
 ---
