@@ -29,6 +29,18 @@ jobs:
       - name: Publish single-file Windows executable
         run: dotnet publish src/PCMonitor/PCMonitor.csproj -c Release -r win-x64 -o publish-win
 
+      - name: Verify real Windows Task Scheduler & Registry autostart registration
+        shell: pwsh
+        run: |
+          & ".\publish-win\PCMonitor.exe" --register-autostart
+          if ($LASTEXITCODE -ne 0) { throw "Failed to register autostart (exit $LASTEXITCODE)" }
+          schtasks.exe /Query /TN "PCMonitorAutostart" /V /FO LIST
+          if ($LASTEXITCODE -ne 0) { throw "Scheduled task PCMonitorAutostart not found!" }
+          $regVal = Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "PCMonitor" -ErrorAction Stop
+          Write-Host "Verified HKCU Run value: $($regVal.PCMonitor)"
+          & ".\publish-win\PCMonitor.exe" --unregister-autostart
+          if ($LASTEXITCODE -ne 0) { throw "Failed to unregister autostart (exit $LASTEXITCODE)" }
+
       - name: Build Inno Setup installer (.exe)
         shell: pwsh
         run: |

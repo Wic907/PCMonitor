@@ -78,6 +78,8 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
     private readonly List<(ToolStripMenuItem Item, Color Color)> _textPresetItems = [];
     private readonly List<(ToolStripMenuItem Item, Color Color)> _backgroundPresetItems = [];
     private readonly Icon? _appIcon;
+    private readonly uint _taskbarCreatedMessageId = Program.RegisterWindowMessage("TaskbarCreated");
+    private readonly uint _showMainWindowMessageId = Program.RegisterWindowMessage(Program.ShowMainWindowMessageName);
 
     private TrayIconSettings _traySettings;
     private HardwareSnapshot _lastSnapshot = HardwareSnapshot.Empty;
@@ -283,6 +285,28 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
         base.SetVisibleCore(value);
     }
 
+    protected override void WndProc(ref Message m)
+    {
+        if (_taskbarCreatedMessageId != 0 && (uint)m.Msg == _taskbarCreatedMessageId)
+        {
+            ReinitializeTrayIcons();
+        }
+        else if (_showMainWindowMessageId != 0 && (uint)m.Msg == _showMainWindowMessageId)
+        {
+            _visibilityController.ShowWindow();
+        }
+
+        base.WndProc(ref m);
+    }
+
+    private void ReinitializeTrayIcons()
+    {
+        _cpuTrayIcon.Visible = false;
+        _gpuRamTrayIcon.Visible = false;
+        SyncTrayIconsVisibility(_visibilityController.State.ShowTrayIcon);
+        UpdateTrayIcon(_lastSnapshot);
+    }
+
     private void StartMonitoringIfNeeded()
     {
         if (_monitoringStarted)
@@ -311,11 +335,6 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
             _isUpdatingChecks = false;
         }
 
-        if (ShowInTaskbar != state.ShowInTaskbar)
-        {
-            ShowInTaskbar = state.ShowInTaskbar;
-        }
-
         SyncTrayIconsVisibility(state.ShowTrayIcon);
 
         if (state.IsWindowVisible)
@@ -328,6 +347,11 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
             if (WindowState == FormWindowState.Minimized)
             {
                 WindowState = FormWindowState.Normal;
+            }
+
+            if (ShowInTaskbar != state.ShowInTaskbar)
+            {
+                ShowInTaskbar = state.ShowInTaskbar;
             }
 
             Activate();

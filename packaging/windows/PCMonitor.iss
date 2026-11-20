@@ -57,103 +57,32 @@ Name: "desktopicon"; Description: "{cm:DesktopIconTask}"; GroupDescription: "Acc
 Source: "{#PublishDir}\PCMonitor.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\PC Monitor"; Filename: "{app}\PCMonitor.exe"; IconFilename: "{app}\PCMonitor.exe"
-Name: "{autoprograms}\PC Monitor (Solo iconos en barra)"; Filename: "{app}\PCMonitor.exe"; Parameters: "--minimized"; IconFilename: "{app}\PCMonitor.exe"
-Name: "{autodesktop}\PC Monitor"; Filename: "{app}\PCMonitor.exe"; IconFilename: "{app}\PCMonitor.exe"; Tasks: desktopicon
+Name: "{autoprograms}\PC Monitor"; Filename: "{app}\PCMonitor.exe"; WorkingDir: "{app}"; IconFilename: "{app}\PCMonitor.exe"
+Name: "{autoprograms}\PC Monitor (Solo iconos en barra)"; Filename: "{app}\PCMonitor.exe"; Parameters: "--minimized"; WorkingDir: "{app}"; IconFilename: "{app}\PCMonitor.exe"
+Name: "{autodesktop}\PC Monitor"; Filename: "{app}\PCMonitor.exe"; WorkingDir: "{app}"; IconFilename: "{app}\PCMonitor.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\PCMonitor.exe"; Parameters: "--minimized"; Description: "{cm:LaunchMinimized}"; Flags: nowait postinstall skipifsilent shellexec
-Filename: "{app}\PCMonitor.exe"; Description: "{cm:LaunchNormal}"; Flags: nowait postinstall skipifsilent unchecked shellexec
+Filename: "{app}\PCMonitor.exe"; Parameters: "--minimized"; WorkingDir: "{app}"; Description: "{cm:LaunchMinimized}"; Flags: nowait postinstall skipifsilent shellexec
+Filename: "{app}\PCMonitor.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchNormal}"; Flags: nowait postinstall skipifsilent unchecked shellexec
 
 [UninstallRun]
+Filename: "{app}\PCMonitor.exe"; Parameters: "--unregister-autostart"; WorkingDir: "{app}"; Flags: runhidden; RunOnceId: "UnregisterPCMonitorAutostart"
 Filename: "schtasks.exe"; Parameters: "/Delete /TN ""PCMonitorAutostart"" /F"; Flags: runhidden; RunOnceId: "DeletePCMonitorAutostartTask"
 
 [Code]
-function XmlEscape(const Value: string): string;
-begin
-  Result := Value;
-  StringChangeEx(Result, '&', '&amp;', True);
-  StringChangeEx(Result, '<', '&lt;', True);
-  StringChangeEx(Result, '>', '&gt;', True);
-  StringChangeEx(Result, '"', '&quot;', True);
-  StringChangeEx(Result, '''', '&apos;', True);
-end;
-
-procedure RegisterAutostartTask();
+procedure CurStepChanged(CurStep: TSetupStep);
 var
   ExePath: string;
-  XmlPath: string;
-  XmlContent: string;
+  WorkDir: string;
   ResultCode: Integer;
-begin
-  ExePath := ExpandConstant('{app}\PCMonitor.exe');
-  XmlPath := ExpandConstant('{tmp}\pcmonitor-autostart-task.xml');
-
-  XmlContent :=
-    '<?xml version="1.0" encoding="UTF-8"?>' + #13#10 +
-    '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">' + #13#10 +
-    '  <RegistrationInfo>' + #13#10 +
-    '    <Description>Inicia PC Monitor automaticamente al arrancar Windows.</Description>' + #13#10 +
-    '  </RegistrationInfo>' + #13#10 +
-    '  <Triggers>' + #13#10 +
-    '    <LogonTrigger>' + #13#10 +
-    '      <Enabled>true</Enabled>' + #13#10 +
-    '    </LogonTrigger>' + #13#10 +
-    '  </Triggers>' + #13#10 +
-    '  <Principals>' + #13#10 +
-    '    <Principal id="Author">' + #13#10 +
-    '      <GroupId>S-1-5-32-545</GroupId>' + #13#10 +
-    '      <RunLevel>HighestAvailable</RunLevel>' + #13#10 +
-    '    </Principal>' + #13#10 +
-    '  </Principals>' + #13#10 +
-    '  <Settings>' + #13#10 +
-    '    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>' + #13#10 +
-    '    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>' + #13#10 +
-    '    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>' + #13#10 +
-    '    <AllowHardTerminate>true</AllowHardTerminate>' + #13#10 +
-    '    <StartWhenAvailable>false</StartWhenAvailable>' + #13#10 +
-    '    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>' + #13#10 +
-    '    <IdleSettings>' + #13#10 +
-    '      <StopOnIdleEnd>false</StopOnIdleEnd>' + #13#10 +
-    '      <RestartOnIdle>false</RestartOnIdle>' + #13#10 +
-    '    </IdleSettings>' + #13#10 +
-    '    <AllowStartOnDemand>true</AllowStartOnDemand>' + #13#10 +
-    '    <Enabled>true</Enabled>' + #13#10 +
-    '    <Hidden>false</Hidden>' + #13#10 +
-    '    <RunOnlyIfIdle>false</RunOnlyIfIdle>' + #13#10 +
-    '    <WakeToRun>false</WakeToRun>' + #13#10 +
-    '    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>' + #13#10 +
-    '    <Priority>7</Priority>' + #13#10 +
-    '  </Settings>' + #13#10 +
-    '  <Actions Context="Author">' + #13#10 +
-    '    <Exec>' + #13#10 +
-    '      <Command>' + XmlEscape(ExePath) + '</Command>' + #13#10 +
-    '      <Arguments>--minimized</Arguments>' + #13#10 +
-    '    </Exec>' + #13#10 +
-    '  </Actions>' + #13#10 +
-    '</Task>' + #13#10;
-
-  if SaveStringToFile(XmlPath, XmlContent, False) then
-  begin
-    Exec('schtasks.exe', '/Create /TN "PCMonitorAutostart" /XML "' + XmlPath + '" /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    DeleteFile(XmlPath);
-  end;
-end;
-
-procedure RemoveAutostartTask();
-var
-  ResultCode: Integer;
-begin
-  Exec('schtasks.exe', '/Delete /TN "PCMonitorAutostart" /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-end;
-
-procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
   begin
+    ExePath := ExpandConstant('{app}\PCMonitor.exe');
+    WorkDir := ExpandConstant('{app}');
     if WizardIsTaskSelected('autostart') then
-      RegisterAutostartTask()
+      Exec(ExePath, '--register-autostart', WorkDir, SW_HIDE, ewWaitUntilTerminated, ResultCode)
     else
-      RemoveAutostartTask();
+      Exec(ExePath, '--unregister-autostart', WorkDir, SW_HIDE, ewWaitUntilTerminated, ResultCode);
   end;
 end;
