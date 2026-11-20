@@ -1,0 +1,67 @@
+name: Build Windows Installer
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'src/PCMonitor/**'
+      - 'tests/PCMonitor.Tests/**'
+      - 'packaging/windows/**'
+      - '.github/workflows/build-windows.yml'
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Run Windows unit tests
+        run: dotnet test PCMonitor.sln -c Release
+
+      - name: Publish single-file Windows executable
+        run: dotnet publish src/PCMonitor/PCMonitor.csproj -c Release -r win-x64 -o publish-win
+
+      - name: Build Inno Setup installer (.exe)
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+          if (-not $iscc) {
+            $defaultPath = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            if (Test-Path $defaultPath) {
+              $iscc = $defaultPath
+            } else {
+              choco install innosetup -y --no-progress
+              $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            }
+          }
+          & $iscc "/DAppVersion=1.0.0" "/DPublishDir=..\..\publish-win" "/DOutputDirPath=..\.." "packaging\windows\PCMonitor.iss"
+          Get-Item "PCMonitor-Setup-1.0.0.exe" | Format-List Name, Length
+
+      - name: Package portable bundle (exe + install.ps1)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path portable-win | Out-Null
+          Copy-Item publish-win\PCMonitor.exe portable-win\PCMonitor.exe
+          Copy-Item packaging\windows\install.ps1 portable-win\install.ps1
+          Copy-Item packaging\windows\Install-PCMonitor.bat portable-win\Install-PCMonitor.bat
+          Compress-Archive -Path portable-win\* -DestinationPath PCMonitor-win-x64-portable.zip -Force
+
+      - name: Upload Windows Setup Installer (.exe)
+        uses: actions/upload-artifact@v4
+        with:
+          name: pcmonitor-windows-setup
+          path: PCMonitor-Setup-1.0.0.exe
+
+      - name: Upload Windows Portable Executable + Script Installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: PCMonitor-win-x64-portable
+          path: PCMonitor-win-x64-portable.zip

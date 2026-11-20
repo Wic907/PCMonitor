@@ -44,6 +44,7 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
     private readonly DynamicTrayIconRenderer _gpuRamTrayRenderer;
     private readonly DynamicTrayIconRenderer _cpuTrayRenderer;
     private readonly TrayIconSettingsStore _settingsStore;
+    private readonly WindowsAutostartService _autostartService;
     private readonly WindowVisibilityController _visibilityController;
     private readonly System.Windows.Forms.Timer _refreshTimer;
     private readonly System.Windows.Forms.Timer _cpuBlinkTimer;
@@ -53,6 +54,7 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
     private readonly MetricCardControl _ramCard;
     private readonly MetricRangeTracker _rangeTracker = new();
 
+    private readonly CheckBox _autostartCheckBox;
     private readonly CheckBox _showTaskbarCheckBox;
     private readonly CheckBox _showTrayCheckBox;
     private readonly CheckBox _minimizeToTrayCheckBox;
@@ -68,6 +70,7 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
     private readonly ContextMenuStrip _trayMenu;
     private readonly ToolStripMenuItem _toggleWindowMenuItem;
     private readonly ToolStripMenuItem _toggleTaskbarMenuItem;
+    private readonly ToolStripMenuItem _autostartTrayMenuItem;
     private readonly ToolStripMenuItem _cpuTrayMenuItem;
     private readonly ToolStripMenuItem _gpuTrayMenuItem;
     private readonly ToolStripMenuItem _ramTrayMenuItem;
@@ -81,15 +84,27 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
     private bool _isUpdatingChecks;
     private bool _cpuBlinkRedPhase;
     private bool _allowExit;
+    private bool _startHiddenPending;
+    private bool _monitoringStarted;
 
-    public MainForm(ISystemMetricsProvider metricsProvider)
+    public MainForm(ISystemMetricsProvider metricsProvider, bool startMinimizedToTray = false)
     {
         _metricsProvider = metricsProvider ?? throw new ArgumentNullException(nameof(metricsProvider));
         _gpuRamTrayRenderer = new DynamicTrayIconRenderer();
         _cpuTrayRenderer = new DynamicTrayIconRenderer();
         _settingsStore = new TrayIconSettingsStore();
+        _autostartService = new WindowsAutostartService();
         _traySettings = _settingsStore.Load();
-        _visibilityController = new WindowVisibilityController(this);
+        _startHiddenPending = startMinimizedToTray;
+
+        WindowVisibilityState? initialVisibility = startMinimizedToTray
+            ? new WindowVisibilityState(
+                IsWindowVisible: false,
+                ShowInTaskbar: true,
+                ShowTrayIcon: true,
+                HideToTrayOnMinimize: true)
+            : null;
+        _visibilityController = new WindowVisibilityController(this, initialVisibility);
 
         Text = "PC Monitor";
         _appIcon = LoadAppIcon();
@@ -97,8 +112,8 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
         {
             Icon = _appIcon;
         }
-        ClientSize = new Size(470, 560);
-        MinimumSize = new Size(450, 540);
+        ClientSize = new Size(470, 588);
+        MinimumSize = new Size(450, 568);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
@@ -137,18 +152,27 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
 
         var controlsGroup = new GroupBox
         {
-            Text = "Barra de tareas y bandeja",
+            Text = "Barra de tareas, bandeja e inicio",
             Font = new Font("Segoe UI", 9f, FontStyle.Bold),
             ForeColor = Color.FromArgb(30, 41, 59),
             BackColor = SystemColors.Control,
             Dock = DockStyle.Top,
-            Height = 148,
+            Height = 176,
             Padding = new Padding(10, 4, 10, 8)
         };
 
+        _autostartCheckBox = CreateOptionCheckBox("Ejecutar al inicio automáticamente (solo iconos en barra)", false);
         _showTaskbarCheckBox = CreateOptionCheckBox("Mostrar icono en la barra de tareas", true);
         _showTrayCheckBox = CreateOptionCheckBox("Mostrar iconos en la bandeja del sistema", true);
         _minimizeToTrayCheckBox = CreateOptionCheckBox("Ocultar a la bandeja al minimizar o cerrar", true);
+
+        _autostartCheckBox.CheckedChanged += (_, _) =>
+        {
+            if (!_isUpdatingChecks)
+            {
+                ApplyAutostartSetting(_autostartCheckBox.Checked);
+            }
+        };
 
         _showTaskbarCheckBox.CheckedChanged += (_, _) =>
         {
@@ -196,6 +220,7 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
         controlsGroup.Controls.Add(_minimizeToTrayCheckBox);
         controlsGroup.Controls.Add(_showTrayCheckBox);
         controlsGroup.Controls.Add(_showTaskbarCheckBox);
+        controlsGroup.Controls.Add(_autostartCheckBox);
 
         // Dock=Top controls stack in reverse addition order.
         root.Controls.Add(controlsGroup);
@@ -210,6 +235,7 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
 
         _toggleWindowMenuItem = new ToolStripMenuItem("Ocultar ventana", null, (_, _) => _visibilityController.ToggleWindow());
         _toggleTaskbarMenuItem = new ToolStripMenuItem("Ocultar icono en barra de tareas", null, (_, _) => _visibilityController.ToggleTaskbarIcon());
+        _autostartTrayMenuItem = new ToolStripMenuItem("Iniciar al arrancar (solo iconos)", null, (_, _) => ToggleAutostart());
         _cpuTrayMenuItem = CreateMetricMenuItem("Temperatura CPU (°C)", () => _traySettings.ShowCpu, v => _traySettings with { ShowCpu = v });
         _gpuTrayMenuItem = CreateMetricMenuItem("Temperatura GPU (°C)", () => _traySettings.ShowGpu, v => _traySettings with { ShowGpu = v });
         _ramTrayMenuItem = CreateMetricMenuItem("Consumo RAM (%)", () => _traySettings.ShowRam, v => _traySettings with { ShowRam = v });
@@ -240,12 +266,35 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
 
         Resize += OnMainFormResize;
         FormClosing += OnMainFormClosing;
-        Shown += (_, _) =>
+        Shown += (_, _) => StartMonitoringIfNeeded();
+    }
+
+    protected override void SetVisibleCore(bool value)
+    {
+        if (_startHiddenPending && value)
         {
-            _visibilityController.Initialize();
-            RefreshMetrics();
-            _refreshTimer.Start();
-        };
+            _startHiddenPending = false;
+            CreateHandle();
+            base.SetVisibleCore(false);
+            StartMonitoringIfNeeded();
+            return;
+        }
+
+        base.SetVisibleCore(value);
+    }
+
+    private void StartMonitoringIfNeeded()
+    {
+        if (_monitoringStarted)
+        {
+            return;
+        }
+
+        _monitoringStarted = true;
+        SyncAutostartCheckBox();
+        _visibilityController.Initialize();
+        RefreshMetrics();
+        _refreshTimer.Start();
     }
 
     public void ApplyVisibility(WindowVisibilityState state)
@@ -335,15 +384,17 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
             exitItem);
         fileMenu.DropDownOpening += (_, _) => installDriverItem.Visible = !_metricsProvider.IsCpuDriverReady;
 
+        var autostartItem = new ToolStripMenuItem("Iniciar automáticamente al arrancar (solo iconos)", null, (_, _) => ToggleAutostart());
         var taskbarItem = new ToolStripMenuItem("Mostrar icono en barra de tareas", null, (_, _) => _visibilityController.ToggleTaskbarIcon());
         var trayItem = new ToolStripMenuItem("Mostrar iconos en bandeja", null, (_, _) =>
             _visibilityController.SetTrayIconVisible(!_visibilityController.State.ShowTrayIcon));
         var minimizeItem = new ToolStripMenuItem("Ocultar a bandeja al minimizar o cerrar", null, (_, _) =>
             _visibilityController.SetHideToTrayOnMinimize(!_visibilityController.State.HideToTrayOnMinimize));
-        var optionsMenu = new ToolStripMenuItem("Opciones", null, taskbarItem, trayItem, minimizeItem);
+        var optionsMenu = new ToolStripMenuItem("Opciones", null, autostartItem, new ToolStripSeparator(), taskbarItem, trayItem, minimizeItem);
         optionsMenu.DropDownOpening += (_, _) =>
         {
             WindowVisibilityState state = _visibilityController.State;
+            autostartItem.Checked = _autostartService.IsEnabled();
             taskbarItem.Checked = state.ShowInTaskbar;
             trayItem.Checked = state.ShowTrayIcon;
             minimizeItem.Checked = state.HideToTrayOnMinimize;
@@ -398,6 +449,7 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
         var menu = new ContextMenuStrip();
         menu.Items.Add(_toggleWindowMenuItem);
         menu.Items.Add(_toggleTaskbarMenuItem);
+        menu.Items.Add(_autostartTrayMenuItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(metricsMenu);
         menu.Items.Add(textColorMenu);
@@ -449,6 +501,7 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
 
     private void SyncTrayMenuChecks()
     {
+        _autostartTrayMenuItem.Checked = _autostartService.IsEnabled();
         _cpuTrayMenuItem.Checked = _traySettings.ShowCpu;
         _gpuTrayMenuItem.Checked = _traySettings.ShowGpu;
         _ramTrayMenuItem.Checked = _traySettings.ShowRam;
@@ -462,6 +515,33 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
         foreach (var (item, color) in _backgroundPresetItems)
         {
             item.Checked = !_traySettings.UseThermalBackground && color.ToArgb() == _traySettings.BackgroundColorArgb;
+        }
+    }
+
+    private void ToggleAutostart() => ApplyAutostartSetting(!_autostartService.IsEnabled());
+
+    private void ApplyAutostartSetting(bool enabled)
+    {
+        bool ok = _autostartService.SetEnabled(enabled, startMinimizedToTray: true);
+        SyncAutostartCheckBox();
+        if (!ok)
+        {
+            _statusReadingLabel.Text = "No se pudo actualizar el inicio automático (requiere Administrador).";
+        }
+    }
+
+    private void SyncAutostartCheckBox()
+    {
+        _isUpdatingChecks = true;
+        try
+        {
+            bool enabled = _autostartService.IsEnabled();
+            _autostartCheckBox.Checked = enabled;
+            _autostartTrayMenuItem.Checked = enabled;
+        }
+        finally
+        {
+            _isUpdatingChecks = false;
         }
     }
 
