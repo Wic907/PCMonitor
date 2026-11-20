@@ -32,14 +32,14 @@ jobs:
       - name: Verify real Windows Task Scheduler & Registry autostart registration
         shell: pwsh
         run: |
-          & ".\publish-win\PCMonitor.exe" --register-autostart
-          if ($LASTEXITCODE -ne 0) { throw "Failed to register autostart (exit $LASTEXITCODE)" }
-          schtasks.exe /Query /TN "PCMonitorAutostart" /V /FO LIST
+          $p1 = Start-Process -FilePath ".\publish-win\PCMonitor.exe" -ArgumentList "--register-autostart" -Wait -PassThru
+          if ($p1.ExitCode -ne 0) { throw "Failed to register autostart (exit $($p1.ExitCode))" }
+          schtasks.exe /Query /TN "PCMonitorAutostart" /XML
           if ($LASTEXITCODE -ne 0) { throw "Scheduled task PCMonitorAutostart not found!" }
           $regVal = Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "PCMonitor" -ErrorAction Stop
           Write-Host "Verified HKCU Run value: $($regVal.PCMonitor)"
-          & ".\publish-win\PCMonitor.exe" --unregister-autostart
-          if ($LASTEXITCODE -ne 0) { throw "Failed to unregister autostart (exit $LASTEXITCODE)" }
+          $p2 = Start-Process -FilePath ".\publish-win\PCMonitor.exe" -ArgumentList "--unregister-autostart" -Wait -PassThru
+          if ($p2.ExitCode -ne 0) { throw "Failed to unregister autostart (exit $($p2.ExitCode))" }
 
       - name: Build Inno Setup installer (.exe)
         shell: pwsh

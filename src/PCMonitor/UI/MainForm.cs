@@ -315,6 +315,11 @@ public sealed class MainForm : Form, IWindowVisibilityTarget
         }
 
         _monitoringStarted = true;
+        if (_autostartService.IsEnabled())
+        {
+            _autostartService.SetEnabled(true, startMinimizedToTray: true);
+        }
+
         SyncAutostartCheckBox();
         _visibilityController.Initialize();
         RefreshMetrics();

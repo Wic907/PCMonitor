@@ -26,7 +26,7 @@ if ($Uninstall) {
     Write-Host 'Desinstalando PC Monitor...' -ForegroundColor Yellow
     Get-Process -Name 'PCMonitor' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     if (Test-Path $InstalledExe) {
-        & $InstalledExe --unregister-autostart | Out-Null
+        Start-Process -FilePath $InstalledExe -ArgumentList '--unregister-autostart' -Wait -WindowStyle Hidden | Out-Null
     }
     schtasks.exe /Delete /TN $TaskName /F 2>$null | Out-Null
     if (Test-Path $StartMenuDir) { Remove-Item -Recurse -Force $StartMenuDir }
@@ -85,14 +85,14 @@ if ($Autostart) {
 }
 
 if ($EnableAutostart) {
-    & $InstalledExe --register-autostart
-    if ($LASTEXITCODE -eq 0) {
+    $proc = Start-Process -FilePath $InstalledExe -ArgumentList '--register-autostart' -Wait -PassThru -WindowStyle Hidden
+    if ($proc.ExitCode -eq 0) {
         Write-Host 'Inicio automático activado en modo solo iconos (Programador de tareas + Registro de Inicio).' -ForegroundColor Green
     } else {
-        Write-Warning 'No se pudo registrar la tarea de inicio automático.'
+        Write-Warning "No se pudo registrar la tarea de inicio automático (código $($proc.ExitCode))."
     }
 } else {
-    & $InstalledExe --unregister-autostart
+    Start-Process -FilePath $InstalledExe -ArgumentList '--unregister-autostart' -Wait -WindowStyle Hidden | Out-Null
     Write-Host 'Inicio automático no activado (puedes activarlo cuando quieras desde la ventana o el menú de bandeja).' -ForegroundColor Yellow
 }
 

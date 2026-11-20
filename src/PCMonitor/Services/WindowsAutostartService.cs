@@ -287,9 +287,7 @@ public sealed class WindowsAutostartService
                 FileName = fileName,
                 Arguments = arguments,
                 UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
+                CreateNoWindow = true
             }
         };
 
@@ -298,7 +296,7 @@ public sealed class WindowsAutostartService
             return -1;
         }
 
-        process.WaitForExit(8000);
+        process.WaitForExit(10000);
         return process.HasExited ? process.ExitCode : -1;
     }
 }
